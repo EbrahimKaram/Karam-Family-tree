@@ -2,7 +2,10 @@
   <div class="app-layout">
     <header class="topbar">
       <h1>Karam Family Tree</h1>
-      <button class="reset-btn" @click="resetToSeed">Reset Data</button>
+      <div class="topbar-actions">
+        <button class="add-root-btn" @click="onAddRootPerson">+ Add Person</button>
+        <button class="reset-btn" @click="doReset">Reset Data</button>
+      </div>
     </header>
 
     <main class="app-main">
@@ -10,6 +13,7 @@
         :data="treeData"
         :collapsed-ids="collapsedIds"
         :selected-person-id="selectedPersonId"
+        :recenter-key="recenterKey"
         @select-person="onSelectPerson"
         @add-child="onAddChild"
         @add-spouse="onAddSpouse"
@@ -26,13 +30,14 @@
         @save="onSavePerson"
         @delete="onDeletePerson"
         @close="selectedPersonId = null"
+        @add-marriage="onAddMarriageFromSidebar"
       />
     </main>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import FamilyTreeD3 from './components/FamilyTreeD3.vue'
 import PersonSidebar from './components/PersonSidebar.vue'
 import { useFamilyTree } from './composables/useFamilyTree'
@@ -46,9 +51,11 @@ const {
   loadData,
   resetToSeed,
   updatePerson,
+  addPerson,
   deletePerson,
   addChild,
   addSpouse,
+  addMarriage,
   addParents,
   toggleCollapse,
   getPersonById,
@@ -57,6 +64,13 @@ const {
 } = useFamilyTree()
 
 onMounted(() => loadData())
+
+const recenterKey = ref(0)
+
+function doReset() {
+  resetToSeed()
+  recenterKey.value++
+}
 
 const selectedPerson = computed(() =>
   selectedPersonId.value ? getPersonById(selectedPersonId.value) : null
@@ -72,7 +86,7 @@ function onSelectPerson(person) {
 
 function onSavePerson(updated) {
   updatePerson(updated)
-  selectedPersonId.value = null
+  // keep sidebar open so user can continue editing
 }
 
 function onDeletePerson(id) {
@@ -108,6 +122,15 @@ function onAddParents(personId) {
 function onToggleCollapse(personId) {
   toggleCollapse(personId)
 }
+
+function onAddMarriageFromSidebar(marriage) {
+  addMarriage(marriage)
+}
+
+function onAddRootPerson() {
+  const p = addPerson({})
+  selectedPersonId.value = p.id
+}
 </script>
 
 <style scoped>
@@ -133,6 +156,22 @@ function onToggleCollapse(personId) {
   font-size: 18px;
   font-weight: 600;
 }
+.topbar-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.add-root-btn {
+  background: #2563eb;
+  border: none;
+  color: #fff;
+  padding: 5px 12px;
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+  font-weight: 500;
+}
+.add-root-btn:hover { background: #1d4ed8; }
 .reset-btn {
   background: transparent;
   border: 1px solid #475569;

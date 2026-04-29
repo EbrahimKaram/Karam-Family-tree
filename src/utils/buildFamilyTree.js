@@ -90,13 +90,23 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
     }
 
     const hasChildren = childIds.length > 0
-    const isCollapsed = hasChildren && (collapsedIds.has(personId) || (spouse && collapsedIds.has(spouse.id)))
+    // Always use the primary person's ID as the canonical collapse key so that
+    // clicking either spouse's button affects the same toggle.
+    const collapseId = personId
+    const isCollapsed = hasChildren && collapsedIds.has(collapseId)
 
-    const children = isCollapsed
-      ? []
-      : childIds.map(cid => buildUnit(cid)).filter(Boolean)
+    let children
+    if (isCollapsed) {
+      // Still traverse children so all descendants are marked as processed.
+      // Without this, unparented spouses (e.g. Nadia) would re-surface as
+      // root nodes and drag the collapsed subtree back onto the canvas.
+      childIds.forEach(cid => buildUnit(cid))
+      children = []
+    } else {
+      children = childIds.map(cid => buildUnit(cid)).filter(Boolean)
+    }
 
-    return { person, spouse, marriage, children, hasChildren, isCollapsed }
+    return { person, spouse, marriage, children, hasChildren, isCollapsed, collapseId }
   }
 
   // roots = people whose parents are not in the dataset
@@ -140,8 +150,8 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
       const personX = cx - NODE_W / 2 - COUPLE_GAP / 2
       const spouseX = cx + NODE_W / 2 + COUPLE_GAP / 2
 
-      nodes.push({ id: unit.person.id, person: unit.person, x: personX, y: cy, hasChildren: unit.hasChildren, isCollapsed: unit.isCollapsed })
-      nodes.push({ id: unit.spouse.id, person: unit.spouse, x: spouseX, y: cy, hasChildren: unit.hasChildren, isCollapsed: unit.isCollapsed })
+      nodes.push({ id: unit.person.id, person: unit.person, x: personX, y: cy, hasChildren: unit.hasChildren, isCollapsed: unit.isCollapsed, collapseId: unit.collapseId })
+      nodes.push({ id: unit.spouse.id, person: unit.spouse, x: spouseX, y: cy, hasChildren: unit.hasChildren, isCollapsed: unit.isCollapsed, collapseId: unit.collapseId })
 
       // marriage connector (from right edge of person to left edge of spouse)
       links.push({
@@ -152,7 +162,7 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
         y2: cy
       })
     } else {
-      nodes.push({ id: unit.person.id, person: unit.person, x: cx, y: cy, hasChildren: unit.hasChildren, isCollapsed: unit.isCollapsed })
+      nodes.push({ id: unit.person.id, person: unit.person, x: cx, y: cy, hasChildren: unit.hasChildren, isCollapsed: unit.isCollapsed, collapseId: unit.collapseId })
     }
 
     if (unit.children.length) {
@@ -165,8 +175,9 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
         const childCx = startX + childWidths[i] / 2
         links.push({
           type: 'parent-child',
+          // For couples, connect from the marriage line (cy); for singles, from bottom of card
           x1: cx,
-          y1: cy + NODE_H / 2,
+          y1: unit.spouse ? cy : cy + NODE_H / 2,
           x2: childCx,
           y2: childY - NODE_H / 2
         })

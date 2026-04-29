@@ -29,7 +29,8 @@ import { avatarPlaceholder } from '../utils/avatarPlaceholder'
 const props = defineProps({
   data: { type: Object, required: true },
   collapsedIds: { type: Object, default: () => new Set() },
-  selectedPersonId: { type: String, default: null }
+  selectedPersonId: { type: String, default: null },
+  recenterKey: { type: Number, default: 0 }
 })
 
 const emit = defineEmits([
@@ -44,7 +45,7 @@ const emit = defineEmits([
 const containerRef = ref(null)
 const svgRef = ref(null)
 
-const ctx = ref({ visible: false, x: 0, y: 0, personId: null, hasChildren: false, isCollapsed: false })
+const ctx = ref({ visible: false, x: 0, y: 0, personId: null, collapseId: null, hasChildren: false, isCollapsed: false })
 
 function closeCtx() { ctx.value.visible = false }
 
@@ -55,7 +56,7 @@ function ctxAction(action) {
   if (action === 'addChild') emit('add-child', id)
   else if (action === 'addSpouse') emit('add-spouse', id)
   else if (action === 'addParents') emit('add-parents', id)
-  else if (action === 'toggleCollapse') emit('toggle-collapse', id)
+  else if (action === 'toggleCollapse') emit('toggle-collapse', ctx.value.collapseId || id)
   else if (action === 'delete') {
     if (confirm('Delete this person?')) emit('delete-person', id)
   }
@@ -63,6 +64,20 @@ function ctxAction(action) {
 
 let svg, defs, zoomG, zoomBehavior
 let isFirstRender = true
+
+function centerTree() {
+  if (!zoomG || !svgRef.value) return
+  requestAnimationFrame(() => {
+    const bbox = zoomG.node().getBBox()
+    const vw = svgRef.value.clientWidth
+    const vh = svgRef.value.clientHeight
+    if (!vw || !vh || !bbox.width || !bbox.height) return
+    const scale = Math.min(vw / (bbox.width + 120), vh / (bbox.height + 120), 1)
+    const tx = vw / 2 - (bbox.x + bbox.width / 2) * scale
+    const ty = vh / 2 - (bbox.y + bbox.height / 2) * scale
+    svg.call(zoomBehavior.transform, d3.zoomIdentity.translate(tx, ty).scale(scale))
+  })
+}
 
 function addShadowFilter(defsEl) {
   const f = defsEl.append('filter').attr('id', 'card-shadow')
@@ -95,6 +110,7 @@ onBeforeUnmount(() => {
 watch(() => props.data, render, { deep: true })
 watch(() => props.collapsedIds, render, { deep: true })
 watch(() => props.selectedPersonId, render)
+watch(() => props.recenterKey, (val, old) => { if (val !== old) { render(); centerTree() } })
 
 function render() {
   if (!zoomG) return
@@ -153,6 +169,7 @@ function render() {
         x: event.clientX - rect.left + 4,
         y: event.clientY - rect.top + 4,
         personId: d.id,
+        collapseId: d.collapseId,
         hasChildren: d.hasChildren,
         isCollapsed: d.isCollapsed
       }
@@ -207,7 +224,10 @@ function render() {
     .attr('font-size', '13px')
     .attr('font-weight', '600')
     .attr('fill', '#1e293b')
-    .text(d => ((d.person.first_name || '') + ' ' + (d.person.last_name || '')).trim() || 'Unnamed')
+    .text(d => {
+      const name = ((d.person.first_name || '') + ' ' + (d.person.last_name || '')).trim() || 'Unnamed'
+      return name.length > 18 ? name.slice(0, 17) + '…' : name
+    })
 
   // Arabic name
   groups.append('text')
@@ -216,7 +236,10 @@ function render() {
     .attr('font-size', '12px')
     .attr('fill', '#64748b')
     .attr('direction', 'rtl')
-    .text(d => ((d.person.first_name_ar || '') + ' ' + (d.person.last_name_ar || '')).trim())
+    .text(d => {
+      const name = ((d.person.first_name_ar || '') + ' ' + (d.person.last_name_ar || '')).trim()
+      return name.length > 20 ? name.slice(0, 19) + '…' : name
+    })
 
   // DOB
   groups.append('text')
@@ -237,7 +260,7 @@ function render() {
     .style('cursor', 'pointer')
     .on('click', (event, d) => {
       event.stopPropagation()
-      emit('toggle-collapse', d.id)
+      emit('toggle-collapse', d.collapseId)
     })
 
   groups.filter(d => d.hasChildren)
@@ -252,16 +275,7 @@ function render() {
   // center on first render
   if (isFirstRender && nodes.length) {
     isFirstRender = false
-    requestAnimationFrame(() => {
-      const bbox = zoomG.node().getBBox()
-      const vw = svgRef.value.clientWidth
-      const vh = svgRef.value.clientHeight
-      if (!vw || !vh) return
-      const scale = Math.min(vw / (bbox.width + 120), vh / (bbox.height + 120), 1)
-      const tx = vw / 2 - (bbox.x + bbox.width / 2) * scale
-      const ty = vh / 2 - (bbox.y + bbox.height / 2) * scale
-      svg.call(zoomBehavior.transform, d3.zoomIdentity.translate(tx, ty).scale(scale))
-    })
+    centerTree()
   }
 }
 </script>

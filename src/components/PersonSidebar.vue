@@ -52,6 +52,16 @@
           </li>
         </ul>
         <p v-else class="empty">No marriages recorded.</p>
+        <div class="link-spouse-row">
+          <select v-model="newSpouseId" class="spouse-select">
+            <option value="">— Link existing person as spouse —</option>
+            <option v-for="p in linkableSpouses" :key="p.id" :value="p.id">
+              {{ p.first_name }} {{ p.last_name }}
+              <template v-if="p.first_name_ar || p.last_name_ar"> · {{ p.first_name_ar }} {{ p.last_name_ar }}</template>
+            </option>
+          </select>
+          <button class="btn-link" :disabled="!newSpouseId" @click="linkSpouse">Link</button>
+        </div>
       </section>
     </div>
 
@@ -71,7 +81,7 @@ const props = defineProps({
   people: { type: Array, default: () => [] }
 })
 
-const emit = defineEmits(['close', 'save', 'delete'])
+const emit = defineEmits(['close', 'save', 'delete', 'add-marriage'])
 
 const form = ref({})
 
@@ -94,6 +104,26 @@ const marriageList = computed(() => {
     }
   })
 })
+
+const newSpouseId = ref('')
+
+const alreadyLinkedIds = computed(() => {
+  const ids = new Set(props.marriages.map(m =>
+    m.person_a_id === props.person.id ? m.person_b_id : m.person_a_id
+  ))
+  ids.add(props.person.id)
+  return ids
+})
+
+const linkableSpouses = computed(() =>
+  props.people.filter(p => !alreadyLinkedIds.value.has(p.id))
+)
+
+function linkSpouse() {
+  if (!newSpouseId.value) return
+  emit('add-marriage', { person_a_id: props.person.id, person_b_id: newSpouseId.value })
+  newSpouseId.value = ''
+}
 
 function save() {
   emit('save', { ...form.value })
@@ -195,6 +225,39 @@ function del() {
 .spouse-name { font-weight: 500; color: #1e293b; }
 .marriage-date { font-size: 12px; color: #64748b; }
 .empty { color: #94a3b8; font-size: 13px; margin: 4px 0; }
+.link-spouse-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.spouse-select {
+  flex: 1;
+  padding: 6px 8px;
+  border: 1px solid #d1d5db;
+  border-radius: 5px;
+  font-size: 12px;
+  font-family: inherit;
+  background: #f8fafc;
+  min-width: 0;
+}
+.spouse-select:focus {
+  outline: none;
+  border-color: #2563eb;
+  background: #fff;
+}
+.btn-link {
+  padding: 6px 12px;
+  background: #0f766e;
+  color: #fff;
+  border: none;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn-link:hover:not(:disabled) { background: #0d6b63; }
+.btn-link:disabled { opacity: 0.45; cursor: default; }
 .sidebar-actions {
   padding: 14px 18px;
   border-top: 1px solid #e2e8f0;
