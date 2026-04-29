@@ -137,13 +137,42 @@ function render() {
         .attr('x2', link.x2).attr('y2', link.y2)
         .attr('stroke', '#e91e63').attr('stroke-width', 2.5)
         .attr('stroke-dasharray', '6,3')
-    } else {
-      const midY = (link.y1 + link.y2) / 2
-      linkG.append('path')
-        .attr('d', 'M' + link.x1 + ',' + link.y1 + ' V' + midY + ' H' + link.x2 + ' V' + link.y2)
-        .attr('fill', 'none')
-        .attr('stroke', '#94a3b8')
-        .attr('stroke-width', 2)
+    } else if (link.type === 'family') {
+      const { parentX, parentY, coupleY, children } = link
+      const xs = children.map(c => c.x)
+      const minX = Math.min(...xs)
+      const maxX = Math.max(...xs)
+      const midY = parentY + (children[0].y - parentY) / 2
+
+      // if couple: draw grey connector from couple midpoint down through the card gap
+      if (coupleY != null) {
+        linkG.append('line')
+          .attr('x1', parentX).attr('y1', coupleY)
+          .attr('x2', parentX).attr('y2', parentY)
+          .attr('stroke', '#94a3b8').attr('stroke-width', 2)
+      }
+
+      // vertical trunk from card bottom to midY
+      linkG.append('line')
+        .attr('x1', parentX).attr('y1', parentY)
+        .attr('x2', parentX).attr('y2', midY)
+        .attr('stroke', '#94a3b8').attr('stroke-width', 2)
+
+      // horizontal bar spanning all children
+      if (children.length > 1) {
+        linkG.append('line')
+          .attr('x1', minX).attr('y1', midY)
+          .attr('x2', maxX).attr('y2', midY)
+          .attr('stroke', '#94a3b8').attr('stroke-width', 2)
+      }
+
+      // vertical drop per child
+      children.forEach(child => {
+        linkG.append('line')
+          .attr('x1', child.x).attr('y1', midY)
+          .attr('x2', child.x).attr('y2', child.y)
+          .attr('stroke', '#94a3b8').attr('stroke-width', 2)
+      })
     }
   })
 
@@ -249,10 +278,10 @@ function render() {
     .attr('fill', '#94a3b8')
     .text(d => d.person.birthday || '')
 
-  // collapse indicator
-  groups.filter(d => d.hasChildren)
+  // collapse indicator — only on primary (left) person so it appears centered in the couple gap
+  groups.filter(d => d.hasChildren && d.isPrimary)
     .append('circle')
-    .attr('cx', 0).attr('cy', hh + 2)
+    .attr('cx', d => d.collapseIndicatorOffsetX).attr('cy', hh + 2)
     .attr('r', 8)
     .attr('fill', d => d.isCollapsed ? '#64748b' : '#fff')
     .attr('stroke', '#94a3b8')
@@ -263,9 +292,9 @@ function render() {
       emit('toggle-collapse', d.collapseId)
     })
 
-  groups.filter(d => d.hasChildren)
+  groups.filter(d => d.hasChildren && d.isPrimary)
     .append('text')
-    .attr('x', 0).attr('y', hh + 6)
+    .attr('x', d => d.collapseIndicatorOffsetX).attr('y', hh + 6)
     .attr('text-anchor', 'middle')
     .attr('font-size', '10px')
     .attr('fill', d => d.isCollapsed ? '#fff' : '#64748b')

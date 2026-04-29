@@ -150,8 +150,8 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
       const personX = cx - NODE_W / 2 - COUPLE_GAP / 2
       const spouseX = cx + NODE_W / 2 + COUPLE_GAP / 2
 
-      nodes.push({ id: unit.person.id, person: unit.person, x: personX, y: cy, hasChildren: unit.hasChildren, isCollapsed: unit.isCollapsed, collapseId: unit.collapseId })
-      nodes.push({ id: unit.spouse.id, person: unit.spouse, x: spouseX, y: cy, hasChildren: unit.hasChildren, isCollapsed: unit.isCollapsed, collapseId: unit.collapseId })
+      nodes.push({ id: unit.person.id, person: unit.person, x: personX, y: cy, hasChildren: unit.hasChildren, isCollapsed: unit.isCollapsed, collapseId: unit.collapseId, isPrimary: true, collapseIndicatorOffsetX: NODE_W / 2 + COUPLE_GAP / 2 })
+      nodes.push({ id: unit.spouse.id, person: unit.spouse, x: spouseX, y: cy, hasChildren: unit.hasChildren, isCollapsed: unit.isCollapsed, collapseId: unit.collapseId, isPrimary: false, collapseIndicatorOffsetX: 0 })
 
       // marriage connector (from right edge of person to left edge of spouse)
       links.push({
@@ -162,7 +162,7 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
         y2: cy
       })
     } else {
-      nodes.push({ id: unit.person.id, person: unit.person, x: cx, y: cy, hasChildren: unit.hasChildren, isCollapsed: unit.isCollapsed, collapseId: unit.collapseId })
+      nodes.push({ id: unit.person.id, person: unit.person, x: cx, y: cy, hasChildren: unit.hasChildren, isCollapsed: unit.isCollapsed, collapseId: unit.collapseId, isPrimary: true, collapseIndicatorOffsetX: 0 })
     }
 
     if (unit.children.length) {
@@ -170,19 +170,26 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
       const totalW = childWidths.reduce((a, b) => a + b, 0) + (unit.children.length - 1) * SIBLING_GAP
       let startX = cx - totalW / 2
       const childY = cy + LEVEL_H
+      const childConnections = []
 
       unit.children.forEach((child, i) => {
         const childCx = startX + childWidths[i] / 2
-        links.push({
-          type: 'parent-child',
-          // For couples, connect from the marriage line (cy); for singles, from bottom of card
-          x1: cx,
-          y1: unit.spouse ? cy : cy + NODE_H / 2,
-          x2: childCx,
-          y2: childY - NODE_H / 2
-        })
+        // Connect to the primary person's card top (left card if married, center if single)
+        // so married children line up with their siblings rather than landing in the couple gap
+        const childConnectX = child.spouse ? (childCx - NODE_W / 2 - COUPLE_GAP / 2) : childCx
+        childConnections.push({ x: childConnectX, y: childY - NODE_H / 2 })
         layoutUnit(child, childCx, childY)
         startX += childWidths[i] + SIBLING_GAP
+      })
+
+      links.push({
+        type: 'family',
+        // trunk originates from couple midpoint (cx) or single person center
+        parentX: cx,
+        parentY: cy + NODE_H / 2,
+        // used to draw connector from marriage line down through the card gap
+        coupleY: unit.spouse ? cy : null,
+        children: childConnections
       })
     }
   }
