@@ -277,9 +277,17 @@ function tickSprings() {
   if (alive || dragD) tickRAF = requestAnimationFrame(tickSprings)
 }
 
+const lerp = (a, b, t) => a + (b - a) * t
+// eases a 0..1 blend toward its target; snaps when close so the rAF loop sleeps
+function easeBlend(v, target) {
+  const nv = v + (target - v) * 0.25
+  return Math.abs(nv - target) < 0.02 ? target : nv
+}
+
 function updateLinks() {
   const hw = linkHW
   const hh = linkHH
+  const dragged = dragD ? dragD.id : null
   for (const draw of linkDraws) {
     const L = draw.L
     if (L.type === 'marriage') {
@@ -289,9 +297,14 @@ function updateLinks() {
       const l = a.x <= b.x ? a : b
       const r = l === a ? b : a
       const y = (a.y + b.y) / 2
-      draw.segs[0].el
-        .attr('x1', l.x + hw).attr('y1', y)
-        .attr('x2', r.x - hw).attr('y2', y)
+      const sg = draw.segs[0]
+      // while a spouse is dragged the link runs center-to-center instead of
+      // edge-to-edge, easing between the two so it never pops
+      sg.str = easeBlend(sg.str, (dragged && (L.a === dragged || L.b === dragged)) ? 1 : 0)
+      const t = sg.str
+      sg.el
+        .attr('x1', lerp(l.x + hw, l.x, t)).attr('y1', lerp(y, l.y, t))
+        .attr('x2', lerp(r.x - hw, r.x, t)).attr('y2', lerp(y, r.y, t))
     } else {
       const p = springs.get(L.p)
       if (!p || !p.el) continue
@@ -304,21 +317,41 @@ function updateLinks() {
         if (ks && ks.el) kids.push(ks)
       }
       if (!kids.length) continue
+      const dSp = dragged ? springs.get(dragged) : null
+      const parentDragged = !!(dragged && dSp && dSp.el && (L.p === dragged || L.s === dragged))
+      // the horizontal bar ignores a dragged child so it never stretches
+      const spanKids = (dragged ? kids.filter(k => k.id !== dragged) : kids)
+      const sk = spanKids.length ? spanKids : kids
       let top = Infinity
-      for (const k of kids) top = Math.min(top, k.y - hh)
+      for (const k of sk) top = Math.min(top, k.y - hh)
       const midY = py + (top - py) / 2
+      let mn = Infinity, mx = -Infinity
+      for (const k of sk) { mn = Math.min(mn, k.x); mx = Math.max(mx, k.x) }
+      const barMidX = (mn + mx) / 2
       for (const sg of draw.segs) {
         if (sg.kind === 'couple') {
-          sg.el.attr('x1', px).attr('y1', p.y).attr('x2', px).attr('y2', py)
+          // a dragged spouse already reaches its partner through the marriage
+          // line, so this stub fades out instead of floating mid-air
+          sg.fade = easeBlend(sg.fade, parentDragged ? 1 : 0)
+          sg.el.attr('opacity', 0.9 * (1 - sg.fade))
+            .attr('x1', px).attr('y1', p.y).attr('x2', px).attr('y2', py)
         } else if (sg.kind === 'trunk') {
-          sg.el.attr('x1', px).attr('y1', py).attr('x2', px).attr('y2', midY)
+          sg.str = easeBlend(sg.str, parentDragged ? 1 : 0)
+          const t = sg.str
+          sg.el.attr('x1', lerp(px, dSp.x, t)).attr('y1', lerp(py, dSp.y, t))
+            .attr('x2', lerp(px, barMidX, t)).attr('y2', midY)
         } else if (sg.kind === 'bar') {
-          let mn = Infinity, mx = -Infinity
-          for (const k of kids) { mn = Math.min(mn, k.x); mx = Math.max(mx, k.x) }
-          sg.el.attr('x1', mn).attr('y1', midY).attr('x2', mx).attr('y2', midY)
+          if (sk.length < 2) { sg.el.attr('opacity', 0); continue }
+          sg.el.attr('opacity', 0.9)
+            .attr('x1', mn).attr('y1', midY).attr('x2', mx).attr('y2', midY)
         } else if (sg.kind === 'drop') {
           const k = springs.get(sg.kid)
-          if (k && k.el) sg.el.attr('x1', k.x).attr('y1', midY).attr('x2', k.x).attr('y2', k.y - hh)
+          if (!k || !k.el) continue
+          sg.str = easeBlend(sg.str, (dragged && sg.kid === dragged) ? 1 : 0)
+          const t = sg.str
+          // straight: card center -> trunk top; elbow: vertical drop off the bar
+          sg.el.attr('x1', k.x).attr('y1', lerp(midY, k.y, t))
+            .attr('x2', lerp(k.x, px, t)).attr('y2', lerp(k.y - hh, py, t))
         }
       }
     }
@@ -446,6 +479,7 @@ function renderSpringy(nodes, links, NW, NH, hw, hh, genderColor) {
       linkDraws.push({ L, segs })
     }
   }
+  for (const d of linkDraws) for (const sg of d.segs) { sg.str = 0; sg.fade = 0 }
 
   const nodeG = zoomG.append('g').attr('class', 'nodes-layer')
   const groups = nodeG.selectAll('g.node')
@@ -872,12 +906,14 @@ function focusPerson(id) {
   const vw = svgRef.value.clientWidth
   const vh = svgRef.value.clientHeight
   const k = Math.max(d3.zoomTransform(svg.node()).k, 1)
+  // the editor panel floats over the right edge: aim left of it when open
+  const cx = props.selectedPersonId ? vw / 2 - 170 : vw / 2
   svg.transition()
     .duration(700)
     .ease(d3.easeCubicOut)
     .call(
       zoomBehavior.transform,
-      d3.zoomIdentity.translate(vw / 2 - n.x * k, vh / 2 - n.y * k).scale(k)
+      d3.zoomIdentity.translate(cx - n.x * k, vh / 2 - n.y * k).scale(k)
     )
   pulseFocus(id)
 }
