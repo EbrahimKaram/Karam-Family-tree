@@ -4,6 +4,7 @@
       <div class="brand">
         <span class="brand-mark" aria-hidden="true"></span>
         <h1>Karam <em>Family Tree</em></h1>
+        <span class="brand-ar" aria-hidden="true">كرم</span>
       </div>
 
       <div class="search-wrap" ref="searchWrapRef">
@@ -37,6 +38,7 @@
     </header>
 
     <main class="app-main">
+      <div class="grain" aria-hidden="true"></div>
       <FamilyTreeD3
         :data="treeData"
         :collapsed-ids="collapsedIds"
@@ -49,6 +51,7 @@
         @add-spouse="onAddSpouse"
         @add-parents="onAddParents"
         @delete-person="onDeletePerson"
+        @remove-marriage="onRemoveMarriage"
         @toggle-collapse="onToggleCollapse"
       />
 
@@ -61,6 +64,7 @@
         @delete="onDeletePerson"
         @close="selectedPersonId = null"
         @add-marriage="onAddMarriageFromSidebar"
+        @remove-marriage="onRemoveMarriage"
       />
     </main>
   </div>
@@ -86,6 +90,7 @@ const {
   addChild,
   addSpouse,
   addMarriage,
+  removeMarriage,
   addParents,
   toggleCollapse,
   getPersonById,
@@ -211,6 +216,10 @@ function onAddMarriageFromSidebar(marriage) {
   addMarriage(marriage)
 }
 
+function onRemoveMarriage(marriageId) {
+  removeMarriage(marriageId)
+}
+
 function onAddRootPerson() {
   const p = addPerson({})
   selectedPersonId.value = p.id
@@ -273,6 +282,16 @@ function onAddRootPerson() {
   font-style: normal;
   font-weight: 500;
   color: var(--muted);
+}
+
+.brand-ar {
+  font-family: var(--font-arabic);
+  font-size: 25px;
+  line-height: 1;
+  color: var(--amber);
+  text-shadow: 0 0 14px rgba(245, 165, 36, 0.55);
+  margin-left: 3px;
+  transform: translateY(1px);
 }
 
 .search-wrap {
@@ -424,5 +443,15 @@ function onAddRootPerson() {
   flex: 1;
   overflow: hidden;
   position: relative;
+}
+
+/* faint parchment grain over the tree — aged-paper soul */
+.grain {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  opacity: 0.05;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
 }
 </style>
