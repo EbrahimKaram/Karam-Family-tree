@@ -324,7 +324,9 @@ function updateLinks() {
       const sk = spanKids.length ? spanKids : kids
       let top = Infinity
       for (const k of sk) top = Math.min(top, k.y - hh)
-      const midY = py + (top - py) / 2
+      // in-law connectors run in their own lane (below the main bar) so the
+      // two never sit on top of each other and read as one overlapped line
+      const midY = py + (top - py) / 2 + (L.laneDy || 0)
       // bar center from non-dragged kids; with every kid dragged (single
       // child) the trunk just stays vertical under the parents
       let mn = Infinity, mx = -Infinity
@@ -463,7 +465,9 @@ function buildLiveLinks(nodes, links, hw, hh) {
     }
     if (!kids.length) continue
     const s = marriedTo.get(p) || null
-    liveLinks.push({ type: 'family', p, s, kids })
+    // in-law connectors run in their own lane (below the main family bar)
+    // so they never overlap the primary parents' bar
+    liveLinks.push({ type: 'family', p, s, kids, laneDy: link.laneDy || 0 })
     for (const k of kids) {
       addAdj(p, k)
       if (s) addAdj(s, k)
@@ -1021,7 +1025,8 @@ function render() {
         .attr('opacity', 0.9)
     } else if (link.type === 'family') {
       const { parentX, parentY, coupleY, children } = link
-      const midY = parentY + (children[0].y - parentY) / 2
+      // in-law lane: keep the connector off the primary parents' bar
+      const midY = parentY + (children[0].y - parentY) / 2 + (link.laneDy || 0)
 
       // if couple: draw connector from couple midpoint down through the card gap
       if (coupleY != null) {
