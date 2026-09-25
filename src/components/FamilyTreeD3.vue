@@ -3,7 +3,7 @@
     <canvas ref="starsRef" class="stars" aria-hidden="true"></canvas>
     <div class="calligraphy-bg" aria-hidden="true">كرم</div>
     <svg ref="svgRef"></svg>
-    <div class="hint">Click to select &middot; Right-click for actions &middot; Scroll to zoom</div>
+    <div class="hint">Drag a card to play &middot; Click to select &middot; Right-click for actions &middot; Scroll to zoom</div>
 
     <div
       v-if="ctx.visible"
@@ -94,6 +94,503 @@ function ctxAction(action) {
 let svg, defs, zoomG, zoomBehavior
 let isFirstRender = true
 let lastNodes = []
+
+// ── person card builder ─────────────────────────────────────────────
+// Builds the card DOM for any selection of node groups (one or many).
+// Shared by the static path, the springy path, and the shrink-out ghosts.
+function buildPersonCard(g, NW, NH, hw, hh, genderColor) {
+  // card bg
+  g.append('rect')
+    .attr('class', 'card')
+    .attr('x', -hw).attr('y', -hh)
+    .attr('width', NW).attr('height', NH)
+    .attr('rx', 12).attr('ry', 12)
+    .attr('fill', C.cardFill)
+    .attr('fill-opacity', 0.96)
+    .attr('stroke', d => d.id === props.selectedPersonId ? C.selected : C.cardStroke)
+    .attr('stroke-width', d => d.id === props.selectedPersonId ? 2.5 : 1.25)
+    .style('filter', 'url(#card-shadow)')
+
+  // gender accent bar across the top of the card
+  g.append('rect')
+    .attr('x', -hw + 12).attr('y', -hh)
+    .attr('width', NW - 24).attr('height', 3.5)
+    .attr('rx', 1.75)
+    .attr('fill', genderColor)
+    .attr('opacity', 0.9)
+
+  // photo circle bg
+  g.append('circle')
+    .attr('cx', 0).attr('cy', -hh + 32)
+    .attr('r', 21)
+    .attr('fill', '#131e35')
+    .attr('stroke', genderColor)
+    .attr('stroke-width', 1.5)
+    .attr('opacity', 0.95)
+
+  // photo image with clip
+  g.each(function (d) {
+    const gg = d3.select(this)
+    const photoY = -hh + 32
+    const clipId = 'clip-photo-' + d.id.replace(/[^a-zA-Z0-9]/g, '_')
+
+    defs.append('clipPath').attr('class', 'person-clip').attr('id', clipId)
+      .append('circle').attr('cx', 0).attr('cy', photoY).attr('r', 19)
+
+    gg.append('image')
+      .attr('x', -19).attr('y', photoY - 19)
+      .attr('width', 38).attr('height', 38)
+      .attr('href', d.person.photo_url || avatarPlaceholder(d.person.gender))
+      .attr('clip-path', 'url(#' + clipId + ')')
+      .attr('preserveAspectRatio', 'xMidYMid slice')
+  })
+
+  // English name
+  g.append('text')
+    .attr('y', -hh + 66)
+    .attr('text-anchor', 'middle')
+    .attr('font-size', '13px')
+    .attr('font-weight', '600')
+    .attr('fill', C.name)
+    .attr('font-family', 'Inter, sans-serif')
+    .text(d => {
+      const name = ((d.person.first_name || '') + ' ' + (d.person.last_name || '')).trim() || 'Unnamed'
+      return name.length > 18 ? name.slice(0, 17) + '…' : name
+    })
+
+  // Arabic name
+  g.append('text')
+    .attr('y', -hh + 84)
+    .attr('text-anchor', 'middle')
+    .attr('font-size', '12px')
+    .attr('fill', C.nameAr)
+    .attr('direction', 'rtl')
+    .text(d => {
+      const name = ((d.person.first_name_ar || '') + ' ' + (d.person.last_name_ar || '')).trim()
+      return name.length > 20 ? name.slice(0, 19) + '…' : name
+    })
+
+  // DOB
+  g.append('text')
+    .attr('y', -hh + 101)
+    .attr('text-anchor', 'middle')
+    .attr('font-size', '11px')
+    .attr('fill', C.dob)
+    .text(d => d.person.birthday || '')
+
+  // collapse indicator — only on primary (left) person so it appears centered in the couple gap
+  const collapseBtn = g.filter(d => d.hasChildren && d.isPrimary)
+
+  collapseBtn
+    .append('circle')
+    .attr('class', 'collapse-btn')
+    .attr('cx', d => d.collapseIndicatorOffsetX).attr('cy', hh + 4)
+    .attr('r', 9)
+    .attr('fill', d => d.isCollapsed ? C.selected : '#101a30')
+    .attr('stroke', d => d.isCollapsed ? C.selected : '#3b4f7d')
+    .attr('stroke-width', 1.25)
+    .style('cursor', 'pointer')
+    .on('click', (event, d) => {
+      event.stopPropagation()
+      emit('toggle-collapse', d.collapseId)
+    })
+
+  collapseBtn
+    .append('text')
+    .attr('x', d => d.collapseIndicatorOffsetX).attr('y', hh + 8)
+    .attr('text-anchor', 'middle')
+    .attr('font-size', '11px')
+    .attr('font-weight', '600')
+    .attr('fill', d => d.isCollapsed ? '#241503' : '#a8b6d8')
+    .attr('pointer-events', 'none')
+    .text(d => d.isCollapsed ? '+' : String.fromCharCode(8722))
+}
+
+// ── CodeFlower-style spring physics ─────────────────────────────────
+// Every card rides on an under-damped spring toward its layout target,
+// so expanding / collapsing / searching settles with a soft elastic
+// wobble instead of snapping. Each card also carries a scale spring:
+// newly revealed members bloom in (the bubble grows), removed ones
+// shrink out as ghosts, and dragging a card tugs its neighbours
+// through the link adjacency. A single rAF loop drives it all and
+// sleeps once everything has settled.
+const REDUCED = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+const springs = new Map() // id -> {x,y,vx,vy,tx,ty,hx,hy,s,vs,ts,hold,dead,el,d}
+const ghosts = new Map()  // id -> spring of a removed node, shrinking out
+let liveLinks = []        // link descriptors referencing node ids
+let linkDraws = []        // { L, segs: [{el, kind, kid}] } live SVG segments
+let adj = new Map()       // id -> Set of neighbour ids, for drag tugging
+let linkHW = 80
+let linkHH = 60
+let tickRAF = 0
+let dragD = null
+let dragMoved = false
+let dragSX = 0
+let dragSY = 0
+
+function applyTransform(sp) {
+  if (!sp.el) return
+  const sc = Math.max(0.001, sp.s)
+  sp.el.setAttribute('transform', 'translate(' + sp.x.toFixed(1) + ',' + sp.y.toFixed(1) + ') scale(' + sc.toFixed(3) + ')')
+  if (sp.dead) sp.el.setAttribute('opacity', Math.max(0, Math.min(1, sp.s)).toFixed(2))
+}
+
+function wakeTick() {
+  if (REDUCED || tickRAF) return
+  tickRAF = requestAnimationFrame(tickSprings)
+}
+
+function tickSprings() {
+  tickRAF = 0
+  let alive = false
+  for (const [id, sp] of springs) {
+    if (sp.hold > 0) { sp.hold--; alive = true; continue }
+    // position spring: slightly under-damped for an elastic settle
+    sp.vx = (sp.vx + (sp.tx - sp.x) * 0.085) * 0.80
+    sp.vy = (sp.vy + (sp.ty - sp.y) * 0.085) * 0.80
+    sp.x += sp.vx
+    sp.y += sp.vy
+    // scale spring: bouncier, so blooms pop
+    sp.vs = (sp.vs + (sp.ts - sp.s) * 0.12) * 0.75
+    sp.s += sp.vs
+    if (sp.dead) {
+      if (sp.s < 0.03) {
+        if (sp.el) sp.el.remove()
+        springs.delete(id)
+        ghosts.delete(id)
+        continue
+      }
+      alive = true
+    } else {
+      const qx = Math.abs(sp.tx - sp.x) < 0.15 && Math.abs(sp.vx) < 0.05
+      const qy = Math.abs(sp.ty - sp.y) < 0.15 && Math.abs(sp.vy) < 0.05
+      const qs = Math.abs(sp.ts - sp.s) < 0.004 && Math.abs(sp.vs) < 0.004
+      if (qx && qy && qs) {
+        sp.x = sp.tx; sp.y = sp.ty; sp.s = sp.ts
+        sp.vx = sp.vy = sp.vs = 0
+      } else alive = true
+    }
+    applyTransform(sp)
+  }
+  updateLinks()
+  if (alive || dragD) tickRAF = requestAnimationFrame(tickSprings)
+}
+
+function updateLinks() {
+  const hw = linkHW
+  const hh = linkHH
+  for (const draw of linkDraws) {
+    const L = draw.L
+    if (L.type === 'marriage') {
+      const a = springs.get(L.a)
+      const b = springs.get(L.b)
+      if (!a || !b || !a.el || !b.el) continue
+      const l = a.x <= b.x ? a : b
+      const r = l === a ? b : a
+      const y = (a.y + b.y) / 2
+      draw.segs[0].el
+        .attr('x1', l.x + hw).attr('y1', y)
+        .attr('x2', r.x - hw).attr('y2', y)
+    } else {
+      const p = springs.get(L.p)
+      if (!p || !p.el) continue
+      const s = L.s ? springs.get(L.s) : null
+      const px = (s && s.el) ? (p.x + s.x) / 2 : p.x
+      const py = p.y + hh
+      const kids = []
+      for (const k of L.kids) {
+        const ks = springs.get(k)
+        if (ks && ks.el) kids.push(ks)
+      }
+      if (!kids.length) continue
+      let top = Infinity
+      for (const k of kids) top = Math.min(top, k.y - hh)
+      const midY = py + (top - py) / 2
+      for (const sg of draw.segs) {
+        if (sg.kind === 'couple') {
+          sg.el.attr('x1', px).attr('y1', p.y).attr('x2', px).attr('y2', py)
+        } else if (sg.kind === 'trunk') {
+          sg.el.attr('x1', px).attr('y1', py).attr('x2', px).attr('y2', midY)
+        } else if (sg.kind === 'bar') {
+          let mn = Infinity, mx = -Infinity
+          for (const k of kids) { mn = Math.min(mn, k.x); mx = Math.max(mx, k.x) }
+          sg.el.attr('x1', mn).attr('y1', midY).attr('x2', mx).attr('y2', midY)
+        } else if (sg.kind === 'drop') {
+          const k = springs.get(sg.kid)
+          if (k && k.el) sg.el.attr('x1', k.x).attr('y1', midY).attr('x2', k.x).attr('y2', k.y - hh)
+        }
+      }
+    }
+  }
+}
+
+function reconcileSprings(nodes) {
+  const nodeIds = new Set(nodes.map(n => n.id))
+  // a drag whose card vanished mid-gesture (delete) ends here
+  if (dragD && !nodeIds.has(dragD.id)) { dragD = null; dragMoved = false }
+  // removed ids become shrink-out ghosts
+  for (const sp of springs.values()) {
+    if (!nodeIds.has(sp.id) && !sp.dead) {
+      sp.dead = true
+      sp.ts = 0
+      ghosts.set(sp.id, sp)
+    }
+  }
+  // resurrected ids (collapse undone mid-shrink) come back
+  for (const id of [...ghosts.keys()]) {
+    if (nodeIds.has(id)) {
+      const sp = springs.get(id)
+      sp.dead = false
+      sp.ts = 1
+      ghosts.delete(id)
+    }
+  }
+  const firstBloom = isFirstRender && springs.size === 0
+  for (const n of nodes) {
+    let sp = springs.get(n.id)
+    if (!sp) {
+      // new cards bloom from their parent's spot when expanding, else in place
+      let sx = n.x, sy = n.y
+      const par = [n.person.father_id, n.person.mother_id].find(pid => pid && springs.has(pid))
+      if (par) { sx = springs.get(par).x; sy = springs.get(par).y }
+      springs.set(n.id, {
+        id: n.id, d: n,
+        x: sx, y: sy, vx: 0, vy: 0,
+        tx: n.x, ty: n.y, hx: n.x, hy: n.y,
+        s: 0.01, vs: 0, ts: 1,
+        hold: firstBloom ? 6 + Math.round(n.y / 200) * 5 : 0,
+        dead: false, el: null
+      })
+    } else {
+      sp.d = n
+      sp.hx = n.x
+      sp.hy = n.y
+      if (!dragD || dragD.id !== n.id) { sp.tx = n.x; sp.ty = n.y }
+    }
+  }
+}
+
+function buildLiveLinks(nodes, links, hw, hh) {
+  liveLinks = []
+  adj = new Map()
+  const nodeIds = new Set(nodes.map(n => n.id))
+  const addAdj = (a, b) => {
+    if (!a || !b || a === b) return
+    if (!adj.has(a)) adj.set(a, new Set())
+    if (!adj.has(b)) adj.set(b, new Set())
+    adj.get(a).add(b)
+    adj.get(b).add(a)
+  }
+  // marriage connectors straight from the data (both partners rendered)
+  for (const m of (props.data.marriages || [])) {
+    if (nodeIds.has(m.person_a_id) && nodeIds.has(m.person_b_id)) {
+      liveLinks.push({ type: 'marriage', a: m.person_a_id, b: m.person_b_id })
+      addAdj(m.person_a_id, m.person_b_id)
+    }
+  }
+  const marriedTo = new Map()
+  for (const L of liveLinks) {
+    marriedTo.set(L.a, L.b)
+    marriedTo.set(L.b, L.a)
+  }
+  // family connectors: re-derive the layout's geometry but id-referenced,
+  // so every segment tracks the springs instead of frozen coordinates
+  const centerToId = new Map(nodes.map(n => [(n.x + ',' + n.y), n.id]))
+  for (const link of links) {
+    if (link.type !== 'family') continue
+    const cy = link.parentY - hh
+    let p = centerToId.get(link.parentX + ',' + cy)
+    // married unit: parentX is the couple midpoint, so fall back to the
+    // primary card center (NODE_W/2 + COUPLE_GAP/2 to its left)
+    if (!p) p = centerToId.get((link.parentX - hw - 25) + ',' + cy)
+    if (!p) continue
+    const kids = []
+    for (const c of link.children) {
+      const id = centerToId.get(c.x + ',' + (c.y + hh))
+      if (id) kids.push(id)
+    }
+    if (!kids.length) continue
+    const s = marriedTo.get(p) || null
+    liveLinks.push({ type: 'family', p, s, kids })
+    for (const k of kids) {
+      addAdj(p, k)
+      if (s) addAdj(s, k)
+    }
+  }
+}
+
+function renderSpringy(nodes, links, NW, NH, hw, hh, genderColor) {
+  linkHW = hw
+  linkHH = hh
+  reconcileSprings(nodes)
+  buildLiveLinks(nodes, links, hw, hh)
+
+  const linkG = zoomG.append('g').attr('class', 'links-layer')
+  linkDraws = []
+  const mkLine = (stroke, w, dash) => {
+    const l = linkG.append('line')
+      .attr('stroke', stroke).attr('stroke-width', w).attr('opacity', 0.9)
+    if (dash) l.attr('stroke-dasharray', dash)
+    return l
+  }
+  for (const L of liveLinks) {
+    if (L.type === 'marriage') {
+      linkDraws.push({ L, segs: [{ el: mkLine(C.marriage, 2.5, '7,4'), kind: 'marriage' }] })
+    } else {
+      const segs = []
+      if (L.s) segs.push({ el: mkLine(C.link, 2), kind: 'couple' })
+      segs.push({ el: mkLine(C.link, 2), kind: 'trunk' })
+      if (L.kids.length > 1) segs.push({ el: mkLine(C.link, 2), kind: 'bar' })
+      for (const kid of L.kids) segs.push({ el: mkLine(C.link, 2), kind: 'drop', kid })
+      linkDraws.push({ L, segs })
+    }
+  }
+
+  const nodeG = zoomG.append('g').attr('class', 'nodes-layer')
+  const groups = nodeG.selectAll('g.node')
+    .data(nodes, d => d.id)
+    .enter()
+    .append('g')
+    .attr('class', d => 'node' + (d.id === props.selectedPersonId ? ' selected' : ''))
+    .style('cursor', 'grab')
+    .on('pointerdown', onNodePointerDown)
+    .on('pointerenter', (event, d) => hoverScale(d.id, 1.07))
+    .on('pointerleave', (event, d) => hoverScale(d.id, 1))
+    .on('contextmenu', (event, d) => {
+      event.preventDefault()
+      event.stopPropagation()
+      const rect = containerRef.value.getBoundingClientRect()
+      const personMarriages = (props.data.marriages || []).filter(
+        m => m.person_a_id === d.id || m.person_b_id === d.id
+      )
+      ctx.value = {
+        visible: true,
+        x: event.clientX - rect.left + 4,
+        y: event.clientY - rect.top + 4,
+        personId: d.id,
+        collapseId: d.collapseId,
+        hasChildren: d.hasChildren,
+        isCollapsed: d.isCollapsed,
+        canRemoveMarriage: personMarriages.length === 1,
+        singleMarriageId: personMarriages.length === 1 ? personMarriages[0].id : null
+      }
+    })
+
+  groups.each(function (d) {
+    buildPersonCard(d3.select(this), NW, NH, hw, hh, genderColor)
+    const sp = springs.get(d.id)
+    if (sp) { sp.el = this; applyTransform(sp) }
+  })
+
+  // ghosts of just-removed nodes, shrinking out of the tree
+  const ghostG = zoomG.append('g').attr('class', 'ghosts-layer').attr('pointer-events', 'none')
+  for (const sp of ghosts.values()) {
+    const gg = ghostG.append('g').attr('class', 'node ghost')
+    buildPersonCard(gg, NW, NH, hw, hh, genderColor)
+    sp.el = gg.node()
+    applyTransform(sp)
+  }
+
+  updateLinks()
+  wakeTick()
+}
+
+function onNodePointerDown(event, d) {
+  if (event.button !== 0) return
+  if (event.target.closest && event.target.closest('.collapse-btn')) return
+  event.stopPropagation()
+  event.preventDefault()
+  const sp = springs.get(d.id)
+  if (!sp || sp.dead) return
+  dragD = d
+  dragMoved = false
+  dragSX = event.clientX
+  dragSY = event.clientY
+  try { this.setPointerCapture(event.pointerId) } catch (e) { /* noop */ }
+  const sel = d3.select(this)
+  sel.on('pointermove.spring', onNodePointerMove)
+  sel.on('pointerup.spring', onNodePointerUp)
+  sel.on('pointercancel.spring', onNodePointerUp)
+  wakeTick()
+}
+
+function onNodePointerMove(event) {
+  if (!dragD) return
+  const sp = springs.get(dragD.id)
+  if (!sp || sp.dead || !zoomG) return
+  if (!dragMoved) {
+    if (Math.hypot(event.clientX - dragSX, event.clientY - dragSY) <= 6) return
+    dragMoved = true
+    if (sp.el) sp.el.style.cursor = 'grabbing'
+  }
+  const pt = d3.pointer(event, zoomG.node())
+  const dx = pt[0] - sp.x
+  const dy = pt[1] - sp.y
+  sp.x = pt[0]
+  sp.y = pt[1]
+  sp.vx = 0
+  sp.vy = 0
+  sp.tx = pt[0]
+  sp.ty = pt[1]
+  // tug the neighbours — the elasticity between members
+  const nbs = adj.get(dragD.id)
+  if (nbs) {
+    for (const nb of nbs) {
+      const ns = springs.get(nb)
+      if (ns && !ns.dead) { ns.x += dx * 0.22; ns.y += dy * 0.22 }
+    }
+  }
+  wakeTick()
+}
+
+function onNodePointerUp(event) {
+  const sel = d3.select(this)
+  sel.on('pointermove.spring', null)
+  sel.on('pointerup.spring', null)
+  sel.on('pointercancel.spring', null)
+  if (!dragD) return
+  const d = dragD
+  const wasDrag = dragMoved
+  dragD = null
+  dragMoved = false
+  const sp = springs.get(d.id)
+  if (sp && !sp.dead) {
+    if (sp.el) sp.el.style.cursor = ''
+    if (wasDrag) {
+      // let go: spring home with a little release pop
+      sp.tx = sp.hx
+      sp.ty = sp.hy
+      sp.ts = 1.06
+      setTimeout(() => {
+        const s2 = springs.get(d.id)
+        if (s2 && !s2.dead) { s2.ts = 1; wakeTick() }
+      }, 160)
+    } else if (!(event.target.closest && event.target.closest('.collapse-btn'))) {
+      emit('select-person', d.person)
+    }
+  }
+  wakeTick()
+}
+
+function hoverScale(id, v) {
+  if (dragD && dragD.id === id) return
+  const sp = springs.get(id)
+  if (sp && !sp.dead) { sp.ts = v; wakeTick() }
+}
+
+function pulseFocus(id) {
+  if (REDUCED || !id) return
+  const sp = springs.get(id)
+  if (sp && !sp.dead) {
+    sp.ts = 1.35
+    wakeTick()
+    setTimeout(() => {
+      const s2 = springs.get(id)
+      if (s2 && !s2.dead) { s2.ts = 1; wakeTick() }
+    }, 550)
+  }
+}
 
 // ── ambient backdrop: serene Maronite atmosphere ─────────────────────
 // Warm dark air, soft light shafts, scattered incense, golden dust
@@ -380,6 +877,7 @@ function focusPerson(id) {
       zoomBehavior.transform,
       d3.zoomIdentity.translate(vw / 2 - n.x * k, vh / 2 - n.y * k).scale(k)
     )
+  pulseFocus(id)
 }
 
 function addShadowFilter(defsEl) {
@@ -409,6 +907,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(smokeRAF)
+  cancelAnimationFrame(tickRAF)
   window.removeEventListener('click', closeCtx)
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('resize', onResize)
@@ -439,6 +938,10 @@ function render() {
   const hw = NW / 2
   const hh = NH / 2
   const genderColor = d => d.person.gender === 'Female' ? C.female : C.male
+
+  if (!REDUCED) {
+    renderSpringy(nodes, links, NW, NH, hw, hh, genderColor)
+  } else {
 
   // draw links
   const linkG = zoomG.append('g').attr('class', 'links-layer')
@@ -524,110 +1027,9 @@ function render() {
       }
     })
 
-  // card bg
-  groups.append('rect')
-    .attr('class', 'card')
-    .attr('x', -hw).attr('y', -hh)
-    .attr('width', NW).attr('height', NH)
-    .attr('rx', 12).attr('ry', 12)
-    .attr('fill', C.cardFill)
-    .attr('fill-opacity', 0.96)
-    .attr('stroke', d => d.id === props.selectedPersonId ? C.selected : C.cardStroke)
-    .attr('stroke-width', d => d.id === props.selectedPersonId ? 2.5 : 1.25)
-    .style('filter', 'url(#card-shadow)')
+  buildPersonCard(groups, NW, NH, hw, hh, genderColor)
 
-  // gender accent bar across the top of the card
-  groups.append('rect')
-    .attr('x', -hw + 12).attr('y', -hh)
-    .attr('width', NW - 24).attr('height', 3.5)
-    .attr('rx', 1.75)
-    .attr('fill', genderColor)
-    .attr('opacity', 0.9)
-
-  // photo circle bg
-  groups.append('circle')
-    .attr('cx', 0).attr('cy', -hh + 32)
-    .attr('r', 21)
-    .attr('fill', '#131e35')
-    .attr('stroke', genderColor)
-    .attr('stroke-width', 1.5)
-    .attr('opacity', 0.95)
-
-  // photo image with clip
-  groups.each(function (d) {
-    const g = d3.select(this)
-    const photoY = -hh + 32
-    const clipId = 'clip-photo-' + d.id.replace(/[^a-zA-Z0-9]/g, '_')
-
-    defs.append('clipPath').attr('class', 'person-clip').attr('id', clipId)
-      .append('circle').attr('cx', 0).attr('cy', photoY).attr('r', 19)
-
-    g.append('image')
-      .attr('x', -19).attr('y', photoY - 19)
-      .attr('width', 38).attr('height', 38)
-      .attr('href', d.person.photo_url || avatarPlaceholder(d.person.gender))
-      .attr('clip-path', 'url(#' + clipId + ')')
-      .attr('preserveAspectRatio', 'xMidYMid slice')
-  })
-
-  // English name
-  groups.append('text')
-    .attr('y', -hh + 66)
-    .attr('text-anchor', 'middle')
-    .attr('font-size', '13px')
-    .attr('font-weight', '600')
-    .attr('fill', C.name)
-    .attr('font-family', 'Inter, sans-serif')
-    .text(d => {
-      const name = ((d.person.first_name || '') + ' ' + (d.person.last_name || '')).trim() || 'Unnamed'
-      return name.length > 18 ? name.slice(0, 17) + '…' : name
-    })
-
-  // Arabic name
-  groups.append('text')
-    .attr('y', -hh + 84)
-    .attr('text-anchor', 'middle')
-    .attr('font-size', '12px')
-    .attr('fill', C.nameAr)
-    .attr('direction', 'rtl')
-    .text(d => {
-      const name = ((d.person.first_name_ar || '') + ' ' + (d.person.last_name_ar || '')).trim()
-      return name.length > 20 ? name.slice(0, 19) + '…' : name
-    })
-
-  // DOB
-  groups.append('text')
-    .attr('y', -hh + 101)
-    .attr('text-anchor', 'middle')
-    .attr('font-size', '11px')
-    .attr('fill', C.dob)
-    .text(d => d.person.birthday || '')
-
-  // collapse indicator — only on primary (left) person so it appears centered in the couple gap
-  const collapseBtn = groups.filter(d => d.hasChildren && d.isPrimary)
-
-  collapseBtn
-    .append('circle')
-    .attr('cx', d => d.collapseIndicatorOffsetX).attr('cy', hh + 4)
-    .attr('r', 9)
-    .attr('fill', d => d.isCollapsed ? C.selected : '#101a30')
-    .attr('stroke', d => d.isCollapsed ? C.selected : '#3b4f7d')
-    .attr('stroke-width', 1.25)
-    .style('cursor', 'pointer')
-    .on('click', (event, d) => {
-      event.stopPropagation()
-      emit('toggle-collapse', d.collapseId)
-    })
-
-  collapseBtn
-    .append('text')
-    .attr('x', d => d.collapseIndicatorOffsetX).attr('y', hh + 8)
-    .attr('text-anchor', 'middle')
-    .attr('font-size', '11px')
-    .attr('font-weight', '600')
-    .attr('fill', d => d.isCollapsed ? '#241503' : '#a8b6d8')
-    .attr('pointer-events', 'none')
-    .text(d => d.isCollapsed ? '+' : String.fromCharCode(8722))
+  } // end static render path (springy path returns via renderSpringy above)
 
   // center on first render
   if (isFirstRender && nodes.length) {
@@ -739,6 +1141,10 @@ function render() {
   filter: drop-shadow(0 0 14px rgba(245, 165, 36, 0.45));
 }
 .nodes-layer .node text {
+  user-select: none;
+  pointer-events: none;
+}
+.ghosts-layer .node text {
   user-select: none;
   pointer-events: none;
 }
