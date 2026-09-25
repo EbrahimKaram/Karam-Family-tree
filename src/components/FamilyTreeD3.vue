@@ -510,8 +510,9 @@ function buildLiveLinks(nodes, links, hw, hh) {
     if (!kids.length) continue
     const s = marriedTo.get(p) || null
     // in-law connectors run in their own lane (below the main family bar)
-    // so they never overlap the primary parents' bar
-    liveLinks.push({ type: 'family', p, s, kids, laneDy: link.laneDy || 0 })
+    // so they never overlap the primary parents' bar, and hop over any
+    // unrelated line they cross instead of touching it
+    liveLinks.push({ type: 'family', p, s, kids, laneDy: link.laneDy || 0, inLaw: !!link.inLaw })
     for (const k of kids) {
       addAdj(p, k)
       if (s) addAdj(s, k)
