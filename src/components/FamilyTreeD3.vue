@@ -343,33 +343,6 @@ function updateLinks() {
       // at rest the trunk lands on the bridge's parent-side end (px), keeping
       // it vertical; when a parent is dragged it eases toward the bar center
       const trunkRestX = (drawBridge && sk.length === 1) ? px : barMidX
-      // bridge jumps: an in-law connector hops over (arcs across) any line
-      // not associated with it instead of touching it
-      let jumpXs = []
-      if (L.inLaw && drawBridge) {
-        const jx1 = Math.min(...bridgePts), jx2 = Math.max(...bridgePts)
-        const jset = new Set()
-        for (const od of linkDraws) {
-          const L2 = od.L
-          if (L2 === L || L2.type !== 'family') continue
-          const p2 = springs.get(L2.p)
-          if (!p2 || !p2.el) continue
-          const s2 = L2.s ? springs.get(L2.s) : null
-          const px2 = (s2 && s2.el) ? (p2.x + s2.x) / 2 : p2.x
-          const py2 = p2.y + hh
-          const kids2 = []
-          for (const k of L2.kids) { const ks = springs.get(k); if (ks && ks.el) kids2.push(ks) }
-          if (!kids2.length) continue
-          let top2 = Infinity
-          for (const k of kids2) top2 = Math.min(top2, k.y - hh)
-          const barY2 = py2 + (top2 - py2) / 2 + (L2.laneDy || 0)
-          for (const k2 of kids2) {
-            if (k2.x > jx1 && k2.x < jx2 && midY > barY2 && midY < k2.y - hh) jset.add(k2.x)
-          }
-          if (px2 > jx1 && px2 < jx2 && midY > py2 && midY < barY2) jset.add(px2)
-        }
-        jumpXs = [...jset].sort((a, b) => a - b)
-      }
       for (const sg of draw.segs) {
         if (sg.kind === 'couple') {
           // a dragged spouse already reaches its partner through the marriage
@@ -389,25 +362,8 @@ function updateLinks() {
         } else if (sg.kind === 'bar') {
           if (!drawBridge) { sg.el.attr('opacity', 0); continue }
           sg.el.attr('opacity', 0.9)
-          const bbx1 = Math.min(...bridgePts), bbx2 = Math.max(...bridgePts)
-          if (sg.el.node().tagName === 'path') {
-            // in-law bar: straight run with a hop (bridge jump) over each
-            // unrelated line it crosses
-            const r = 7
-            let d = 'M ' + bbx1 + ',' + midY
-            let cur = bbx1
-            for (const jx of jumpXs) {
-              if (jx - r - 1 > cur) { d += ' H ' + (jx - r); cur = jx - r }
-              d += ' A ' + r + ',' + r + ' 0 0 1 ' + (jx + r) + ',' + midY
-              cur = jx + r
-            }
-            d += ' H ' + bbx2
-            sg.el.attr('d', d)
-          } else {
-            sg.el
-              .attr('x1', bbx1).attr('y1', midY)
-              .attr('x2', bbx2).attr('y2', midY)
-          }
+            .attr('x1', Math.min(...bridgePts)).attr('y1', midY)
+            .attr('x2', Math.max(...bridgePts)).attr('y2', midY)
         } else if (sg.kind === 'drop') {
           const k = springs.get(sg.kid)
           if (!k || !k.el) continue
@@ -510,9 +466,8 @@ function buildLiveLinks(nodes, links, hw, hh) {
     if (!kids.length) continue
     const s = marriedTo.get(p) || null
     // in-law connectors run in their own lane (below the main family bar)
-    // so they never overlap the primary parents' bar, and hop over any
-    // unrelated line they cross instead of touching it
-    liveLinks.push({ type: 'family', p, s, kids, laneDy: link.laneDy || 0, inLaw: !!link.inLaw })
+    // so they never overlap the primary parents' bar
+    liveLinks.push({ type: 'family', p, s, kids, laneDy: link.laneDy || 0 })
     for (const k of kids) {
       addAdj(p, k)
       if (s) addAdj(s, k)
@@ -542,14 +497,8 @@ function renderSpringy(nodes, links, NW, NH, hw, hh, genderColor) {
       if (L.s) segs.push({ el: mkLine(C.link, 2), kind: 'couple' })
       segs.push({ el: mkLine(C.link, 2), kind: 'trunk' })
       // always present: hidden unless it spans 2+ kids or bridges a single
-      // married child's offset drop back to the trunk.
-      // In-law bars are paths — they hop over (bridge-jump) any unrelated
-      // line they cross instead of touching it.
-      const barEl = L.inLaw
-        ? linkG.append('path').attr('fill', 'none')
-            .attr('stroke', C.link).attr('stroke-width', 2).attr('opacity', 0.9)
-        : mkLine(C.link, 2)
-      segs.push({ el: barEl, kind: 'bar' })
+      // married child's offset drop back to the trunk
+      segs.push({ el: mkLine(C.link, 2), kind: 'bar' })
       for (const kid of L.kids) segs.push({ el: mkLine(C.link, 2), kind: 'drop', kid })
       linkDraws.push({ L, segs })
     }
@@ -1095,42 +1044,14 @@ function render() {
 
       // horizontal bar spanning all children — and, for a single married child,
       // the short bridge from the trunk (parentX) to the child's drop, which
-      // would otherwise hang disjoint from the trunk.
-      // In-law bars hop over (bridge-jump) any unrelated line they cross.
+      // would otherwise hang disjoint from the trunk
       const barXs = children.map(c => c.x)
       if (barXs.length === 1 && Math.abs(barXs[0] - parentX) > 0.5) barXs.push(parentX)
       if (barXs.length > 1) {
-        const bbx1 = Math.min(...barXs), bbx2 = Math.max(...barXs)
-        if (link.inLaw) {
-          const jset = new Set()
-          for (const o of links) {
-            if (o === link || o.type !== 'family') continue
-            const opy = o.parentY
-            const obarY = opy + (o.children[0].y - opy) / 2 + (o.laneDy || 0)
-            for (const oc of o.children) {
-              if (oc.x > bbx1 && oc.x < bbx2 && midY > obarY && midY < oc.y) jset.add(oc.x)
-            }
-            if (o.parentX > bbx1 && o.parentX < bbx2 && midY > opy && midY < obarY) jset.add(o.parentX)
-          }
-          const jumps = [...jset].sort((a, b) => a - b)
-          const r = 7
-          let d = 'M ' + bbx1 + ',' + midY
-          let cur = bbx1
-          for (const jx of jumps) {
-            if (jx - r - 1 > cur) { d += ' H ' + (jx - r); cur = jx - r }
-            d += ' A ' + r + ',' + r + ' 0 0 1 ' + (jx + r) + ',' + midY
-            cur = jx + r
-          }
-          d += ' H ' + bbx2
-          linkG.append('path')
-            .attr('d', d).attr('fill', 'none')
-            .attr('stroke', C.link).attr('stroke-width', 2).attr('opacity', 0.85)
-        } else {
-          linkG.append('line')
-            .attr('x1', bbx1).attr('y1', midY)
-            .attr('x2', bbx2).attr('y2', midY)
-            .attr('stroke', C.link).attr('stroke-width', 2).attr('opacity', 0.85)
-        }
+        linkG.append('line')
+          .attr('x1', Math.min(...barXs)).attr('y1', midY)
+          .attr('x2', Math.max(...barXs)).attr('y2', midY)
+          .attr('stroke', C.link).attr('stroke-width', 2).attr('opacity', 0.85)
       }
 
       // vertical drop per child
