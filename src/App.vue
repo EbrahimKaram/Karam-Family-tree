@@ -2,7 +2,6 @@
   <div class="app-layout">
     <header class="topbar">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true"></span>
         <h1>Karam <em>Family Tree</em></h1>
         <span class="brand-ar" aria-hidden="true">كرم</span>
       </div>
@@ -256,16 +255,6 @@ function onAddRootPerson() {
   align-items: center;
   gap: 11px;
   user-select: none;
-}
-
-.brand-mark {
-  width: 13px;
-  height: 13px;
-  transform: rotate(45deg);
-  border-radius: 3px;
-  background: linear-gradient(135deg, var(--amber-soft), #f97316);
-  box-shadow: 0 0 14px rgba(245, 165, 36, 0.75), 0 0 3px rgba(245, 165, 36, 0.9);
-  flex: none;
 }
 
 .brand h1 {
