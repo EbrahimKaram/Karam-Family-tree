@@ -155,17 +155,27 @@ function del() {
 
 <style scoped>
 .sidebar {
+  /* floating overlay: the tree canvas keeps its full width behind it,
+     so the background never squeezes when the panel opens */
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
   width: 340px;
-  min-width: 340px;
+  max-width: 92vw;
   background: var(--panel);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   border-left: 1px solid var(--line-soft);
   display: flex;
   flex-direction: column;
-  height: 100%;
   box-shadow: -12px 0 40px rgba(0, 0, 0, 0.45);
-  z-index: 20;
+  z-index: 40;
+  animation: sidebar-in 0.22s ease;
+}
+@keyframes sidebar-in {
+  from { transform: translateX(28px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
 }
 .sidebar-header {
   display: flex;
