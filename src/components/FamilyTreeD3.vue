@@ -95,64 +95,137 @@ let svg, defs, zoomG, zoomBehavior
 let isFirstRender = true
 let lastNodes = []
 
-// ── ambient backdrop: starfield + drifting incense smoke ────────────
-// Warm-tinted smoke banks drift upward with a slow sway, plus thin
-// incense wisps rising from below. Rendered on the background canvas
-// behind the tree so it always feels alive.
+// ── ambient backdrop: serene Maronite atmosphere ─────────────────────
+// Warm dark air, soft light shafts, scattered incense, golden dust
+// motes, and a faint three-barred Maronite cross with trefoil buds
+// breathing at the center. Rendered on the background canvas behind
+// the tree so it always feels alive.
 let smokeRAF = 0
-let starLayer = null
+let shafts = []
 let puffs = []
-let wisps = []
+let incense = []
+let dust = []
 let bgW = 0
 let bgH = 0
 
-const TINT = '206,178,142' // warm incense tint
+const DUST_HUES = [[255, 212, 145], [255, 182, 105], [245, 205, 165]]
+const CROSS_BARS = [[0.18, 0.24], [0.31, 0.38], [0.44, 0.52]] // [yFrac, halfLenFrac]
 
-function buildStarLayer(w, h) {
-  const c = document.createElement('canvas')
-  const dpr = Math.min(window.devicePixelRatio || 1, 2)
-  c.width = Math.floor(w * dpr)
-  c.height = Math.floor(h * dpr)
-  const g = c.getContext('2d')
-  g.setTransform(dpr, 0, 0, dpr, 0, 0)
-  const count = Math.floor((w * h) / 11000)
-  const tints = ['255,255,255', '255,255,255', '255,255,255', '154,184,255', '245,200,140']
-  for (let i = 0; i < count; i++) {
-    const x = Math.random() * w
-    const y = Math.random() * h
-    const r = Math.random() * 1.3 + 0.25
-    const a = Math.random() * 0.55 + 0.1
-    const t = tints[(Math.random() * tints.length) | 0]
-    g.beginPath()
-    g.arc(x, y, r, 0, Math.PI * 2)
-    g.fillStyle = 'rgba(' + t + ',' + a.toFixed(2) + ')'
-    g.fill()
+function newDust(w, h, anyY) {
+  return {
+    x: Math.random() * w,
+    y: anyY ? Math.random() * h : h * 0.25 + Math.random() * h * 0.75,
+    vy: 0.05 + Math.random() * 0.28,
+    drift: (Math.random() - 0.5) * 0.3,
+    swayFreq: 0.0004 + Math.random() * 0.001,
+    phase: Math.random() * Math.PI * 2,
+    s: 0.6 + Math.random() * 2.0,
+    life: 0,
+    max: 620 + Math.random() * 820,
+    flick: 0.003 + Math.random() * 0.01,
+    hue: DUST_HUES[(Math.random() * DUST_HUES.length) | 0],
+    big: Math.random() < 0.12
   }
-  return c
 }
 
-function seedSmoke(w, h) {
+function seedBackdrop(w, h) {
+  shafts = []
+  const ns = Math.max(3, Math.round(w / 420))
+  for (let i = 0; i < ns; i++) {
+    shafts.push({
+      x: (w * (i + 0.7)) / (ns + 0.4) + (Math.random() - 0.5) * 60,
+      w: 70 + Math.random() * 70,
+      phase: Math.random() * Math.PI * 2,
+      alpha: 0.03 + Math.random() * 0.028
+    })
+  }
   puffs = []
-  const n = Math.max(10, Math.floor(w / 110))
-  for (let i = 0; i < n; i++) {
+  const np = Math.min(12, Math.max(8, Math.round(w / 160)))
+  for (let i = 0; i < np; i++) {
     puffs.push({
       bx: Math.random() * w,
       y: Math.random() * h,
-      r: 130 + Math.random() * 230,
-      speed: 0.12 + Math.random() * 0.3,
-      swayAmp: 24 + Math.random() * 46,
-      swayFreq: 0.00012 + Math.random() * 0.00025,
+      r: 110 + Math.random() * 160,
+      speed: 0.05 + Math.random() * 0.1,
+      swayAmp: 20 + Math.random() * 36,
+      swayFreq: 0.00006 + Math.random() * 0.00012,
       phase: Math.random() * Math.PI * 2,
-      alpha: 0.028 + Math.random() * 0.05
+      alpha: 0.018 + Math.random() * 0.028
     })
   }
-  wisps = []
-  for (let i = 0; i < 3; i++) {
-    wisps.push({
-      bx: w * (0.2 + 0.3 * i) + Math.random() * 60,
-      phase: Math.random() * Math.PI * 2
+  incense = []
+  const ni = Math.min(28, Math.max(12, Math.round((w * h) / 20000)))
+  for (let i = 0; i < ni; i++) {
+    incense.push({
+      x: Math.random() * w,
+      y: Math.random() * h,
+      r: 18 + Math.random() * 34,
+      phase: Math.random() * Math.PI * 2,
+      flick: 0.0004 + Math.random() * 0.0009,
+      drift: (Math.random() - 0.5) * 0.14,
+      vy: -(0.03 + Math.random() * 0.1),
+      alpha: 0.035 + Math.random() * 0.05
     })
   }
+  dust = []
+  const nd = Math.min(150, Math.max(60, Math.round((w * h) / 12000)))
+  for (let i = 0; i < nd; i++) dust.push(newDust(w, h, true))
+}
+
+function seg(g, x1, y1, x2, y2) {
+  g.beginPath()
+  g.moveTo(x1, y1)
+  g.lineTo(x2, y2)
+  g.stroke()
+}
+
+function crossLines(g, cx, top, bot, R) {
+  seg(g, cx, top, cx, bot)
+  for (const [yf, hf] of CROSS_BARS) {
+    const y = top + (bot - top) * yf
+    const hl = R * hf
+    seg(g, cx - hl, y, cx + hl, y)
+  }
+}
+
+function trefoil(g, x, y, ang, br) {
+  for (const off of [0, 0.62, -0.62]) {
+    const a = ang + off
+    g.beginPath()
+    g.arc(x + Math.cos(a) * br * 0.85, y + Math.sin(a) * br * 0.85, br, 0, Math.PI * 2)
+    g.fill()
+  }
+}
+
+function paintMaroniteCross(g, t) {
+  const cx = bgW / 2
+  const cy = bgH * 0.40
+  const R = Math.min(bgW, bgH) * 0.30
+  const pulse = 0.72 + 0.28 * Math.sin(t * 0.0009)
+  const top = cy - R
+  const bot = cy + R
+  const ends = [
+    { x: cx, y: top, ang: -Math.PI / 2 },
+    { x: cx, y: bot, ang: Math.PI / 2 }
+  ]
+  for (const [yf, hf] of CROSS_BARS) {
+    const y = top + (bot - top) * yf
+    const hl = R * hf
+    ends.push({ x: cx - hl, y, ang: Math.PI }, { x: cx + hl, y, ang: 0 })
+  }
+  g.save()
+  g.lineCap = 'round'
+  g.strokeStyle = 'rgba(220,175,105,' + (0.05 * pulse).toFixed(3) + ')'
+  g.fillStyle = 'rgba(220,175,105,' + (0.05 * pulse).toFixed(3) + ')'
+  g.lineWidth = 17
+  crossLines(g, cx, top, bot, R)
+  for (const e of ends) trefoil(g, e.x, e.y, e.ang, 6)
+  g.strokeStyle = 'rgba(224,182,112,' + (0.17 * pulse).toFixed(3) + ')'
+  g.fillStyle = 'rgba(224,182,112,' + (0.17 * pulse).toFixed(3) + ')'
+  g.lineWidth = 5
+  crossLines(g, cx, top, bot, R)
+  for (const e of ends) trefoil(g, e.x, e.y, e.ang, 5.5)
+  g.restore()
 }
 
 function paintBackground(t) {
@@ -161,10 +234,20 @@ function paintBackground(t) {
   const g = canvas.getContext('2d')
   const dpr = Math.min(window.devicePixelRatio || 1, 2)
   g.setTransform(dpr, 0, 0, dpr, 0, 0)
-  g.clearRect(0, 0, bgW, bgH)
-  if (starLayer) g.drawImage(starLayer, 0, 0, bgW, bgH)
+  g.fillStyle = 'rgba(10,8,5,0.30)'
+  g.fillRect(0, 0, bgW, bgH)
 
-  // drifting smoke banks
+  // soft light shafts from above
+  for (const sh of shafts) {
+    const x = sh.x + Math.sin(t * 0.00008 + sh.phase) * 24
+    const grad = g.createLinearGradient(0, 0, 0, bgH * 0.85)
+    grad.addColorStop(0, 'rgba(255,226,172,' + sh.alpha.toFixed(3) + ')')
+    grad.addColorStop(1, 'rgba(255,226,172,0)')
+    g.fillStyle = grad
+    g.fillRect(x - sh.w / 2, 0, sh.w, bgH * 0.85)
+  }
+
+  // ambient haze
   for (const p of puffs) {
     p.y -= p.speed
     if (p.y < -p.r) {
@@ -173,28 +256,71 @@ function paintBackground(t) {
     }
     const x = p.bx + Math.sin(t * p.swayFreq + p.phase) * p.swayAmp
     const grad = g.createRadialGradient(x, p.y, 0, x, p.y, p.r)
-    grad.addColorStop(0, 'rgba(' + TINT + ',' + p.alpha.toFixed(3) + ')')
-    grad.addColorStop(1, 'rgba(' + TINT + ',0)')
+    grad.addColorStop(0, 'rgba(150,140,165,' + p.alpha.toFixed(3) + ')')
+    grad.addColorStop(1, 'rgba(150,140,165,0)')
     g.fillStyle = grad
     g.beginPath()
     g.arc(x, p.y, p.r, 0, Math.PI * 2)
     g.fill()
   }
 
-  // thin incense wisps curling upward
-  for (const wsp of wisps) {
-    for (let yy = bgH + 40; yy > -40; yy -= 26) {
-      const rise = (bgH + 40 - yy) / (bgH + 80) // 0 at bottom → 1 at top
-      const wob = Math.sin(yy * 0.008 + t * 0.00045 + wsp.phase + rise * 3) * (14 + rise * 46)
-      const x = wsp.bx + wob
-      const r = 7 + rise * 20
-      const a = 0.05 * (1 - rise) + 0.008
-      const grad = g.createRadialGradient(x, yy, 0, x, yy, r)
-      grad.addColorStop(0, 'rgba(' + TINT + ',' + a.toFixed(3) + ')')
-      grad.addColorStop(1, 'rgba(' + TINT + ',0)')
+  paintMaroniteCross(g, t)
+
+  // incense scattered across the field
+  for (const c of incense) {
+    c.y += c.vy
+    c.x += c.drift
+    if (c.y < -c.r) {
+      c.y = bgH + c.r
+      c.x = Math.random() * bgW
+    }
+    if (c.x < -c.r) c.x = bgW + c.r
+    if (c.x > bgW + c.r) c.x = -c.r
+    const a = c.alpha * (0.45 + 0.55 * Math.sin(t * c.flick + c.phase))
+    if (a <= 0.004) continue
+    const grad = g.createRadialGradient(c.x, c.y, 0, c.x, c.y, c.r)
+    grad.addColorStop(0, 'rgba(208,190,165,' + a.toFixed(3) + ')')
+    grad.addColorStop(1, 'rgba(208,190,165,0)')
+    g.fillStyle = grad
+    g.beginPath()
+    g.arc(c.x, c.y, c.r, 0, Math.PI * 2)
+    g.fill()
+  }
+
+  // golden dust motes drifting in the light
+  for (let i = 0; i < dust.length; i++) {
+    const e = dust[i]
+    e.life++
+    e.y -= e.vy
+    e.x += e.drift + Math.sin(t * e.swayFreq + e.phase) * 0.5
+    if (e.life > e.max || e.y < -16) {
+      dust[i] = newDust(bgW, bgH, false)
+      continue
+    }
+    const fadeIn = Math.min(1, e.life / 70)
+    const fadeOut = Math.min(1, (e.max - e.life) / 180)
+    const tw = 0.3 + 0.7 * Math.abs(Math.sin(t * e.flick + e.phase * 2))
+    const a = fadeIn * fadeOut * tw
+    if (a <= 0.02) continue
+    const h = e.hue
+    if (e.big) {
+      const br = e.s * 6
+      const grad = g.createRadialGradient(e.x, e.y, 0, e.x, e.y, br)
+      grad.addColorStop(0, 'rgba(' + h[0] + ',' + h[1] + ',' + h[2] + ',' + (0.16 * a).toFixed(3) + ')')
+      grad.addColorStop(1, 'rgba(' + h[0] + ',' + h[1] + ',' + h[2] + ',0)')
       g.fillStyle = grad
       g.beginPath()
-      g.arc(x, yy, r, 0, Math.PI * 2)
+      g.arc(e.x, e.y, br, 0, Math.PI * 2)
+      g.fill()
+    } else {
+      const r = e.s * 2.8
+      const grad = g.createRadialGradient(e.x, e.y, 0, e.x, e.y, r)
+      grad.addColorStop(0, 'rgba(' + h[0] + ',' + h[1] + ',' + h[2] + ',' + (0.9 * a).toFixed(3) + ')')
+      grad.addColorStop(0.5, 'rgba(' + h[0] + ',' + h[1] + ',' + h[2] + ',' + (0.26 * a).toFixed(3) + ')')
+      grad.addColorStop(1, 'rgba(' + h[0] + ',' + h[1] + ',' + h[2] + ',0)')
+      g.fillStyle = grad
+      g.beginPath()
+      g.arc(e.x, e.y, r, 0, Math.PI * 2)
       g.fill()
     }
   }
@@ -213,8 +339,7 @@ function initBackground() {
   if (!bgW || !bgH) return
   canvas.width = Math.floor(bgW * dpr)
   canvas.height = Math.floor(bgH * dpr)
-  starLayer = buildStarLayer(bgW, bgH)
-  seedSmoke(bgW, bgH)
+  seedBackdrop(bgW, bgH)
   const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
   paintBackground(0)
   if (reduceMotion) {
@@ -519,10 +644,9 @@ function render() {
   height: 100%;
   overflow: hidden;
   background:
-    radial-gradient(1200px 700px at 72% -10%, rgba(64, 100, 220, 0.16), transparent 60%),
-    radial-gradient(900px 620px at 12% 112%, rgba(245, 165, 36, 0.07), transparent 60%),
-    radial-gradient(700px 500px at 50% 55%, rgba(30, 48, 96, 0.12), transparent 65%),
-    #04060c;
+    radial-gradient(120% 90% at 50% 118%, rgba(190, 130, 60, 0.12), transparent 55%),
+    radial-gradient(150% 120% at 50% 40%, transparent 55%, rgba(0, 0, 0, 0.6) 100%),
+    #0a0805;
 }
 .stars {
   position: absolute;
