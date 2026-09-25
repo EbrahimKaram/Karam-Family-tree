@@ -20,6 +20,9 @@
   --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
     'Helvetica Neue', Arial, sans-serif;
   --font-display: 'Space Grotesk', 'Inter', -apple-system, sans-serif;
+  --font-arabic: 'Aref Ruqaa', 'Amiri', serif;
+  /* warm incense tint used by the smoke canvas */
+  --smoke-tint: 206, 178, 142;
 }
 
 *,
