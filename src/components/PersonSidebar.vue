@@ -27,7 +27,13 @@
             <option value="Female">Female</option>
           </select>
         </label>
-        <label><span>Date of Birth</span><input type="date" v-model="form.birthday" /></label>
+        <label>
+          <span>Date of Birth</span>
+          <div class="dob-row">
+            <input type="date" v-model="form.birthday" />
+            <button v-if="form.birthday" type="button" class="mini-clear" @click="form.birthday = ''">Clear</button>
+          </div>
+        </label>
         <label><span>Religion</span><input v-model="form.religion" /></label>
         <label><span>National ID</span><input v-model="form.national_id" /></label>
         <label><span>Registration</span><input v-model="form.registration" /></label>
@@ -47,8 +53,11 @@
         <h3>Marriages</h3>
         <ul v-if="marriageList.length" class="marriage-list">
           <li v-for="m in marriageList" :key="m.marriage.id">
-            <span class="spouse-name">{{ m.spouseName }}</span>
-            <span v-if="m.marriage.marriage_date" class="marriage-date">{{ m.marriage.marriage_date }}</span>
+            <div class="m-text">
+              <span class="spouse-name">{{ m.spouseName }}</span>
+              <span v-if="m.marriage.marriage_date" class="marriage-date">{{ m.marriage.marriage_date }}</span>
+            </div>
+            <button type="button" class="mini-danger" @click="removeMarriage(m.marriage)">Remove</button>
           </li>
         </ul>
         <p v-else class="empty">No marriages recorded.</p>
@@ -81,7 +90,7 @@ const props = defineProps({
   people: { type: Array, default: () => [] }
 })
 
-const emit = defineEmits(['close', 'save', 'delete', 'add-marriage'])
+const emit = defineEmits(['close', 'save', 'delete', 'add-marriage', 'remove-marriage'])
 
 const form = ref({})
 
@@ -123,6 +132,14 @@ function linkSpouse() {
   if (!newSpouseId.value) return
   emit('add-marriage', { person_a_id: props.person.id, person_b_id: newSpouseId.value })
   newSpouseId.value = ''
+}
+
+function removeMarriage(marriage) {
+  const entry = marriageList.value.find(x => x.marriage.id === marriage.id)
+  const name = entry ? entry.spouseName : 'this person'
+  if (confirm(`Remove the marriage to ${name}? The children will stay linked to their parents.`)) {
+    emit('remove-marriage', marriage.id)
+  }
 }
 
 function save() {
@@ -244,6 +261,7 @@ function del() {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   padding: 7px 10px;
   background: rgba(90, 169, 255, 0.07);
   border: 1px solid var(--line-soft);
@@ -251,6 +269,49 @@ function del() {
   margin-bottom: 5px;
   font-size: 13px;
 }
+.m-text {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.dob-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.dob-row input { flex: 1; min-width: 0; }
+.mini-clear {
+  flex: none;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--ink2);
+  border-radius: 7px;
+  font-size: 12px;
+  font-family: inherit;
+  padding: 7px 11px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.mini-clear:hover {
+  background: var(--card);
+  color: var(--ink);
+}
+.mini-danger {
+  flex: none;
+  background: transparent;
+  border: 1px solid rgba(251, 113, 133, 0.4);
+  color: var(--rose);
+  border-radius: 7px;
+  font-size: 12px;
+  font-family: inherit;
+  padding: 5px 10px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.mini-danger:hover { background: rgba(251, 113, 133, 0.12); }
 .spouse-name { font-weight: 500; color: var(--ink); }
 .marriage-date { font-size: 12px; color: var(--muted); }
 .empty { color: var(--muted); font-size: 13px; margin: 4px 0; }
