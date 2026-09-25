@@ -1,6 +1,7 @@
 <template>
   <div class="tree-container" ref="containerRef">
     <canvas ref="starsRef" class="stars" aria-hidden="true"></canvas>
+    <div class="calligraphy-bg" aria-hidden="true">كرم</div>
     <svg ref="svgRef"></svg>
     <div class="hint">Click to select &middot; Right-click for actions &middot; Scroll to zoom</div>
 
@@ -16,6 +17,7 @@
       <button @click="ctxAction('toggleCollapse')" v-if="ctx.hasChildren">
         {{ ctx.isCollapsed ? 'Expand' : 'Collapse' }}
       </button>
+      <button class="danger" @click="ctxAction('removeMarriage')" v-if="ctx.canRemoveMarriage">Remove marriage</button>
       <button class="danger" @click="ctxAction('delete')">Delete</button>
     </div>
   </div>
@@ -57,6 +59,7 @@ const emit = defineEmits([
   'add-spouse',
   'add-parents',
   'delete-person',
+  'remove-marriage',
   'toggle-collapse'
 ])
 
@@ -64,7 +67,7 @@ const containerRef = ref(null)
 const svgRef = ref(null)
 const starsRef = ref(null)
 
-const ctx = ref({ visible: false, x: 0, y: 0, personId: null, collapseId: null, hasChildren: false, isCollapsed: false })
+const ctx = ref({ visible: false, x: 0, y: 0, personId: null, collapseId: null, hasChildren: false, isCollapsed: false, canRemoveMarriage: false, singleMarriageId: null })
 
 function closeCtx() { ctx.value.visible = false }
 
@@ -78,6 +81,11 @@ function ctxAction(action) {
   else if (action === 'addSpouse') emit('add-spouse', id)
   else if (action === 'addParents') emit('add-parents', id)
   else if (action === 'toggleCollapse') emit('toggle-collapse', ctx.value.collapseId || id)
+  else if (action === 'removeMarriage') {
+    if (ctx.value.singleMarriageId && confirm('Remove this marriage? The children will stay linked to their parents.')) {
+      emit('remove-marriage', ctx.value.singleMarriageId)
+    }
+  }
   else if (action === 'delete') {
     if (confirm('Delete this person?')) emit('delete-person', id)
   }
@@ -87,20 +95,26 @@ let svg, defs, zoomG, zoomBehavior
 let isFirstRender = true
 let lastNodes = []
 
-// ── starfield backdrop ──────────────────────────────────────────────
-function drawStars() {
-  const canvas = starsRef.value
-  const box = containerRef.value
-  if (!canvas || !box) return
+// ── ambient backdrop: starfield + drifting incense smoke ────────────
+// Warm-tinted smoke banks drift upward with a slow sway, plus thin
+// incense wisps rising from below. Rendered on the background canvas
+// behind the tree so it always feels alive.
+let smokeRAF = 0
+let starLayer = null
+let puffs = []
+let wisps = []
+let bgW = 0
+let bgH = 0
+
+const TINT = '206,178,142' // warm incense tint
+
+function buildStarLayer(w, h) {
+  const c = document.createElement('canvas')
   const dpr = Math.min(window.devicePixelRatio || 1, 2)
-  const w = box.clientWidth
-  const h = box.clientHeight
-  if (!w || !h) return
-  canvas.width = Math.floor(w * dpr)
-  canvas.height = Math.floor(h * dpr)
-  const g = canvas.getContext('2d')
+  c.width = Math.floor(w * dpr)
+  c.height = Math.floor(h * dpr)
+  const g = c.getContext('2d')
   g.setTransform(dpr, 0, 0, dpr, 0, 0)
-  g.clearRect(0, 0, w, h)
   const count = Math.floor((w * h) / 11000)
   const tints = ['255,255,255', '255,255,255', '255,255,255', '154,184,255', '245,200,140']
   for (let i = 0; i < count; i++) {
@@ -114,10 +128,102 @@ function drawStars() {
     g.fillStyle = 'rgba(' + t + ',' + a.toFixed(2) + ')'
     g.fill()
   }
+  return c
+}
+
+function seedSmoke(w, h) {
+  puffs = []
+  const n = Math.max(10, Math.floor(w / 110))
+  for (let i = 0; i < n; i++) {
+    puffs.push({
+      bx: Math.random() * w,
+      y: Math.random() * h,
+      r: 130 + Math.random() * 230,
+      speed: 0.12 + Math.random() * 0.3,
+      swayAmp: 24 + Math.random() * 46,
+      swayFreq: 0.00012 + Math.random() * 0.00025,
+      phase: Math.random() * Math.PI * 2,
+      alpha: 0.028 + Math.random() * 0.05
+    })
+  }
+  wisps = []
+  for (let i = 0; i < 3; i++) {
+    wisps.push({
+      bx: w * (0.2 + 0.3 * i) + Math.random() * 60,
+      phase: Math.random() * Math.PI * 2
+    })
+  }
+}
+
+function paintBackground(t) {
+  const canvas = starsRef.value
+  if (!canvas) return
+  const g = canvas.getContext('2d')
+  const dpr = Math.min(window.devicePixelRatio || 1, 2)
+  g.setTransform(dpr, 0, 0, dpr, 0, 0)
+  g.clearRect(0, 0, bgW, bgH)
+  if (starLayer) g.drawImage(starLayer, 0, 0, bgW, bgH)
+
+  // drifting smoke banks
+  for (const p of puffs) {
+    p.y -= p.speed
+    if (p.y < -p.r) {
+      p.y = bgH + p.r
+      p.bx = Math.random() * bgW
+    }
+    const x = p.bx + Math.sin(t * p.swayFreq + p.phase) * p.swayAmp
+    const grad = g.createRadialGradient(x, p.y, 0, x, p.y, p.r)
+    grad.addColorStop(0, 'rgba(' + TINT + ',' + p.alpha.toFixed(3) + ')')
+    grad.addColorStop(1, 'rgba(' + TINT + ',0)')
+    g.fillStyle = grad
+    g.beginPath()
+    g.arc(x, p.y, p.r, 0, Math.PI * 2)
+    g.fill()
+  }
+
+  // thin incense wisps curling upward
+  for (const wsp of wisps) {
+    for (let yy = bgH + 40; yy > -40; yy -= 26) {
+      const rise = (bgH + 40 - yy) / (bgH + 80) // 0 at bottom → 1 at top
+      const wob = Math.sin(yy * 0.008 + t * 0.00045 + wsp.phase + rise * 3) * (14 + rise * 46)
+      const x = wsp.bx + wob
+      const r = 7 + rise * 20
+      const a = 0.05 * (1 - rise) + 0.008
+      const grad = g.createRadialGradient(x, yy, 0, x, yy, r)
+      grad.addColorStop(0, 'rgba(' + TINT + ',' + a.toFixed(3) + ')')
+      grad.addColorStop(1, 'rgba(' + TINT + ',0)')
+      g.fillStyle = grad
+      g.beginPath()
+      g.arc(x, yy, r, 0, Math.PI * 2)
+      g.fill()
+    }
+  }
+
+  smokeRAF = requestAnimationFrame(paintBackground)
+}
+
+function initBackground() {
+  const canvas = starsRef.value
+  const box = containerRef.value
+  if (!canvas || !box) return
+  cancelAnimationFrame(smokeRAF)
+  const dpr = Math.min(window.devicePixelRatio || 1, 2)
+  bgW = box.clientWidth
+  bgH = box.clientHeight
+  if (!bgW || !bgH) return
+  canvas.width = Math.floor(bgW * dpr)
+  canvas.height = Math.floor(bgH * dpr)
+  starLayer = buildStarLayer(bgW, bgH)
+  seedSmoke(bgW, bgH)
+  const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  paintBackground(0)
+  if (reduceMotion) {
+    cancelAnimationFrame(smokeRAF)
+  }
 }
 
 function onResize() {
-  drawStars()
+  initBackground()
 }
 
 // ── camera ──────────────────────────────────────────────────────────
@@ -172,11 +278,12 @@ onMounted(() => {
   window.addEventListener('click', closeCtx)
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('resize', onResize)
-  drawStars()
+  initBackground()
   render()
 })
 
 onBeforeUnmount(() => {
+  cancelAnimationFrame(smokeRAF)
   window.removeEventListener('click', closeCtx)
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('resize', onResize)
@@ -274,6 +381,9 @@ function render() {
       event.preventDefault()
       event.stopPropagation()
       const rect = containerRef.value.getBoundingClientRect()
+      const personMarriages = (props.data.marriages || []).filter(
+        m => m.person_a_id === d.id || m.person_b_id === d.id
+      )
       ctx.value = {
         visible: true,
         x: event.clientX - rect.left + 4,
@@ -281,7 +391,11 @@ function render() {
         personId: d.id,
         collapseId: d.collapseId,
         hasChildren: d.hasChildren,
-        isCollapsed: d.isCollapsed
+        isCollapsed: d.isCollapsed,
+        // Shortcut only when unambiguous; multiple marriages are managed
+        // from the sidebar list.
+        canRemoveMarriage: personMarriages.length === 1,
+        singleMarriageId: personMarriages.length === 1 ? personMarriages[0].id : null
       }
     })
 
@@ -416,6 +530,29 @@ function render() {
   width: 100%;
   height: 100%;
   pointer-events: none;
+}
+/* Giant "كرم" calligraphy watermark, barely there — parchment soul */
+.calligraphy-bg {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-arabic);
+  font-size: min(58vmin, 560px);
+  line-height: 1;
+  color: rgba(222, 164, 90, 0.055);
+  text-shadow: 0 0 120px rgba(222, 164, 90, 0.08);
+  pointer-events: none;
+  user-select: none;
+  animation: calligraphy-breathe 14s ease-in-out infinite;
+}
+@keyframes calligraphy-breathe {
+  0%, 100% { transform: translateY(0) scale(1); opacity: 0.85; }
+  50% { transform: translateY(-14px) scale(1.015); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .calligraphy-bg { animation: none; }
 }
 .tree-container svg {
   display: block;
