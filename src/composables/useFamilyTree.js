@@ -172,6 +172,17 @@ export function useFamilyTree() {
     const mother = addPerson({ first_name: 'New', last_name: 'Mother', first_name_ar: 'أم', last_name_ar: 'جديدة', gender: 'Female' })
     addMarriage({ person_a_id: father.id, person_b_id: mother.id })
 
+    // Insert the new parents at the FRONT of the array. The tree layout
+    // processes roots in array order and greedily claims spouses; if the
+    // parents were appended at the end, an already-married child would be
+    // claimed by their spouse first and the new parents would render
+    // disconnected (childless).
+    people.value = [
+      people.value.find(p => p.id === father.id),
+      people.value.find(p => p.id === mother.id),
+      ...people.value.filter(p => p.id !== father.id && p.id !== mother.id)
+    ]
+
     person.father_id = father.id
     person.mother_id = mother.id
     saveToStorage()
