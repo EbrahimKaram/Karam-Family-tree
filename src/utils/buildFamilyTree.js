@@ -6,9 +6,12 @@
  *
  * Dual parents: when both spouses have their own (different) parents, the
  * couple hangs under the earlier-established set and the other set is laid
- * out as its own tree right after the main one, joined to their child by a
- * standard family connector. Both spouses stay visibly connected to their
- * own parents instead of one spouse being pulled out of their parents' tree.
+ * out as its own in-law tree beside the main one — on the side its child
+ * sits on, vertically aligned one level above the claimant like normal
+ * parents — joined to their child by a standard family connector running in
+ * its own lane (offset below the main bar) so it never overlaps the other
+ * parents' family bar. Both spouses stay visibly connected to their own
+ * parents instead of one spouse being pulled out of their parents' tree.
  */
 export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
   if (!people.length) return { nodes: [], links: [], totalWidth: 0, totalHeight: 0 }
@@ -19,6 +22,7 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
   const LEVEL_H = 200
   const SIBLING_GAP = 50
   const TREE_GAP = 140
+  const INLAW_LANE_DY = 22
 
   const peopleMap = new Map(people.map(p => [p.id, p]))
   const personIndex = new Map(people.map((p, i) => [p.id, i]))
@@ -91,6 +95,11 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
     while (cur.parentUnit) cur = cur.parentUnit
     return cur
   }
+  function unitDepth(unit) {
+    let d = 0, cur = unit
+    while (cur.parentUnit) { d++; cur = cur.parentUnit }
+    return d
+  }
 
   // ── Phase 2: attach each unit under its primary parent unit ──
   for (const unit of units) {
@@ -132,108 +141,162 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
     unit.isCollapsed = unit.hasChildren && collapsedIds.has(unit.collapseId)
   }
 
-  // ── Phase 3: order trees — each in-law tree right after its main tree ──
-  const roots = units.filter(u => !u.parentUnit && !u.claimedAsInLaw)
-  const orderedTrees = []
-  const visitedTree = new Set()
-  function appendTreeWithInLaws(rootUnit) {
-    if (visitedTree.has(rootUnit)) return
-    visitedTree.add(rootUnit)
-    orderedTrees.push(rootUnit)
-    for (const u of units) {
-      if (u.inLawUnit && !visitedTree.has(u.inLawUnit) && treeRoot(u) === rootUnit) {
-        appendTreeWithInLaws(u.inLawUnit)
-      }
-    }
-  }
-  for (const r of roots) appendTreeWithInLaws(r)
-  // safety net: any in-law tree not reached above (shouldn't happen)
-  for (const u of units) {
-    if (u.inLawUnit && !visitedTree.has(u.inLawUnit)) appendTreeWithInLaws(u.inLawUnit)
-  }
-
-  // ── Phase 4: layout ──
   const hw = NODE_W / 2
   const hh = NODE_H / 2
-  const widthCache = new Map()
-  function calcWidth(unit) {
-    if (widthCache.has(unit)) return widthCache.get(unit)
-    const ownWidth = unit.spouse ? (NODE_W * 2 + COUPLE_GAP) : NODE_W
-    let w = ownWidth
-    if (!unit.isCollapsed && unit.children.length) {
-      const kidsW = unit.children.reduce((s, c) => s + calcWidth(c), 0)
-        + (unit.children.length - 1) * SIBLING_GAP
-      w = Math.max(w, kidsW)
+
+  // ── Phase 4 (as a function): layout a given tree order ──
+  // ordered: [{ unit, yOff }] — yOff shifts a whole tree vertically (used to
+  // align in-law trees one level above their claimant, like normal parents)
+  function doLayout(ordered) {
+    const widthCache = new Map()
+    const nodes = []
+    const links = []
+    const laidOut = new Set()
+
+    function calcWidth(unit) {
+      if (widthCache.has(unit)) return widthCache.get(unit)
+      const ownWidth = unit.spouse ? (NODE_W * 2 + COUPLE_GAP) : NODE_W
+      let w = ownWidth
+      if (!unit.isCollapsed && unit.children.length) {
+        const kidsW = unit.children.reduce((s, c) => s + calcWidth(c), 0)
+          + (unit.children.length - 1) * SIBLING_GAP
+        w = Math.max(w, kidsW)
+      }
+      widthCache.set(unit, w)
+      return w
     }
-    widthCache.set(unit, w)
-    return w
+
+    function pushNode(id, person, x, y, unit, isPrimary) {
+      nodes.push({
+        id, person, x, y,
+        hasChildren: unit.hasChildren,
+        isCollapsed: unit.isCollapsed,
+        collapseId: unit.collapseId,
+        isPrimary,
+        collapseIndicatorOffsetX: isPrimary && unit.spouse ? hw + COUPLE_GAP / 2 : 0
+      })
+    }
+
+    function layoutUnit(unit, cx, cy, depth) {
+      if (laidOut.has(unit)) return // bad-data guard: never lay out twice
+      laidOut.add(unit)
+
+      if (unit.spouse) {
+        const personX = cx - hw - COUPLE_GAP / 2
+        const spouseX = cx + hw + COUPLE_GAP / 2
+        pushNode(unit.person.id, unit.person, personX, cy, unit, true)
+        pushNode(unit.spouse.id, unit.spouse, spouseX, cy, unit, false)
+        links.push({ type: 'marriage', x1: personX + hw, y1: cy, x2: spouseX - hw, y2: cy })
+      } else {
+        pushNode(unit.person.id, unit.person, cx, cy, unit, true)
+      }
+
+      const kids = unit.isCollapsed ? [] : unit.children
+      if (kids.length) {
+        const kidWs = kids.map(k => calcWidth(k))
+        const totalW = kidWs.reduce((a, b) => a + b, 0) + (kids.length - 1) * SIBLING_GAP
+        let startX = cx - totalW / 2
+        const childY = cy + LEVEL_H
+        const childConnections = []
+        kids.forEach((child, i) => {
+          const childCx = startX + kidWs[i] / 2
+          const childConnectX = child.spouse ? (childCx - hw - COUPLE_GAP / 2) : childCx
+          childConnections.push({ x: childConnectX, y: childY - hh })
+          layoutUnit(child, childCx, childY, depth + 1)
+          startX += kidWs[i] + SIBLING_GAP
+        })
+        links.push({
+          type: 'family',
+          parentX: cx,
+          parentY: cy + hh,
+          coupleY: unit.spouse ? cy : null,
+          children: childConnections
+        })
+      }
+    }
+
+    let globalX = 0
+    for (const { unit, yOff } of ordered) {
+      const w = calcWidth(unit)
+      layoutUnit(unit, globalX + w / 2, yOff, 0)
+      globalX += w + TREE_GAP
+    }
+
+    return { nodes, links, totalWidth: Math.max(globalX - TREE_GAP, 0) }
   }
 
-  const nodes = []
-  const links = []
-  let maxDepth = 0
-  const laidOut = new Set()
+  // ── Phase 3: order trees ──
+  // Pass 1: provisional layout purely to learn x positions, so each in-law
+  // tree can go on the side its child actually sits on (otherwise its
+  // connector has to stretch across the main tree and land on top of the
+  // other parents' family bar).
+  const roots = units.filter(u => !u.parentUnit && !u.claimedAsInLaw)
+  const inLawTrees = units.filter(u => u.claimedAsInLaw)
+  const pass1 = doLayout([...roots, ...inLawTrees].map(u => ({ unit: u, yOff: 0 })))
+  const pass1ById = new Map(pass1.nodes.map(n => [n.id, n]))
 
-  function pushNode(id, person, x, y, unit, isPrimary) {
-    nodes.push({
-      id, person, x, y,
-      hasChildren: unit.hasChildren,
-      isCollapsed: unit.isCollapsed,
-      collapseId: unit.collapseId,
-      isPrimary,
-      collapseIndicatorOffsetX: isPrimary && unit.spouse ? hw + COUPLE_GAP / 2 : 0
+  function treeCenterX(rootUnit) {
+    let lo = Infinity, hi = -Infinity
+    for (const n of pass1.nodes) {
+      const un = personToUnit.get(n.id)
+      if (un && treeRoot(un) === rootUnit) {
+        lo = Math.min(lo, n.x); hi = Math.max(hi, n.x)
+      }
+    }
+    return (lo + hi) / 2
+  }
+
+  // inLawUnit -> { side, claimantRoot, yOff }
+  const inLawPlacement = new Map()
+  function placeInLaw(claimantUnit, inLawUnit) {
+    if (inLawPlacement.has(inLawUnit)) return
+    const childNode = pass1ById.get(claimantUnit.inLawChildId)
+    const claimantRoot = treeRoot(claimantUnit)
+    // y-align one level above the claimant, like normal parents; nested
+    // in-law-of-in-law chains off its claimant's placed level
+    let yOff
+    if (claimantUnit.claimedAsInLaw) {
+      const cp = inLawPlacement.get(claimantUnit)
+      yOff = cp ? cp.yOff - LEVEL_H : -LEVEL_H
+    } else {
+      yOff = (unitDepth(claimantUnit) - 1) * LEVEL_H
+    }
+    inLawPlacement.set(inLawUnit, {
+      side: childNode && childNode.x < treeCenterX(claimantRoot) ? 'left' : 'right',
+      claimantRoot,
+      yOff: Math.max(yOff, 0)
     })
   }
+  for (const u of units) if (u.inLawUnit && !u.claimedAsInLaw) placeInLaw(u, u.inLawUnit)
+  for (const u of units) if (u.inLawUnit && u.claimedAsInLaw) placeInLaw(u, u.inLawUnit)
 
-  function layoutUnit(unit, cx, cy, depth) {
-    if (laidOut.has(unit)) return // bad-data guard: never lay out twice
-    laidOut.add(unit)
-    maxDepth = Math.max(maxDepth, depth)
-
-    if (unit.spouse) {
-      const personX = cx - hw - COUPLE_GAP / 2
-      const spouseX = cx + hw + COUPLE_GAP / 2
-      pushNode(unit.person.id, unit.person, personX, cy, unit, true)
-      pushNode(unit.spouse.id, unit.spouse, spouseX, cy, unit, false)
-      links.push({ type: 'marriage', x1: personX + hw, y1: cy, x2: spouseX - hw, y2: cy })
-    } else {
-      pushNode(unit.person.id, unit.person, cx, cy, unit, true)
+  // Pass 2: final order — each in-law tree directly beside its main tree,
+  // on the side closest to the in-law's child.
+  const orderedTrees = []
+  const placed = new Set()
+  function placeWithInLaws(rootUnit) {
+    if (!rootUnit || placed.has(rootUnit)) return
+    for (const [iu, pl] of inLawPlacement) {
+      if (!placed.has(iu) && pl.claimantRoot === rootUnit && pl.side === 'left') placeWithInLaws(iu)
     }
-
-    const kids = unit.isCollapsed ? [] : unit.children
-    if (kids.length) {
-      const kidWs = kids.map(k => calcWidth(k))
-      const totalW = kidWs.reduce((a, b) => a + b, 0) + (kids.length - 1) * SIBLING_GAP
-      let startX = cx - totalW / 2
-      const childY = cy + LEVEL_H
-      const childConnections = []
-      kids.forEach((child, i) => {
-        const childCx = startX + kidWs[i] / 2
-        const childConnectX = child.spouse ? (childCx - hw - COUPLE_GAP / 2) : childCx
-        childConnections.push({ x: childConnectX, y: childY - hh })
-        layoutUnit(child, childCx, childY, depth + 1)
-        startX += kidWs[i] + SIBLING_GAP
-      })
-      links.push({
-        type: 'family',
-        parentX: cx,
-        parentY: cy + hh,
-        coupleY: unit.spouse ? cy : null,
-        children: childConnections
-      })
+    placed.add(rootUnit)
+    const pl = inLawPlacement.get(rootUnit)
+    orderedTrees.push({ unit: rootUnit, yOff: pl ? pl.yOff : 0 })
+    for (const [iu, pl2] of inLawPlacement) {
+      if (!placed.has(iu) && pl2.claimantRoot === rootUnit && pl2.side === 'right') placeWithInLaws(iu)
     }
   }
+  for (const r of roots) placeWithInLaws(r)
+  for (const iu of inLawTrees) placeWithInLaws(iu) // safety net
 
-  let globalX = 0
-  for (const tree of orderedTrees) {
-    const w = calcWidth(tree)
-    layoutUnit(tree, globalX + w / 2, 0, 0)
-    globalX += w + TREE_GAP
-  }
+  const { nodes, links, totalWidth } = doLayout(orderedTrees)
 
   // in-law connectors: standard family links from the in-law couple to
   // their child. Emitted after layout so both endpoints exist; the
   // component maps them to live springs like any other family link.
+  // Each runs in its own lane (offset below the main bar) so it never
+  // sits on top of / overlaps the primary parents' family bar.
+  let inLawLane = 0
   for (const u of units) {
     if (!u.inLawUnit) continue
     const inLaw = u.inLawUnit
@@ -247,15 +310,21 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
       parentX,
       parentY: pNode.y + hh,
       coupleY: sNode ? pNode.y : null,
-      children: [{ x: childNode.x, y: childNode.y - hh }]
+      children: [{ x: childNode.x, y: childNode.y - hh }],
+      inLaw: true,
+      laneDy: (++inLawLane) * INLAW_LANE_DY
     })
   }
+
+  let totalHeight = 0
+  for (const n of nodes) totalHeight = Math.max(totalHeight, n.y + hh)
+  totalHeight += LEVEL_H - hh
 
   return {
     nodes,
     links,
-    totalWidth: Math.max(globalX - TREE_GAP, 0),
-    totalHeight: (maxDepth + 1) * LEVEL_H,
+    totalWidth,
+    totalHeight,
     nodeWidth: NODE_W,
     nodeHeight: NODE_H
   }
