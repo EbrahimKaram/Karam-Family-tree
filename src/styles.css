@@ -1,17 +1,71 @@
-*, *::before, *::after {
+/* Karam Family Tree — dark "observatory" theme.
+   Deep-space canvas, glowing connections, glassy node cards. */
+
+:root {
+  --bg0: #04060c;
+  --bg1: #0a1120;
+  --panel: rgba(10, 17, 32, 0.92);
+  --card: #0d1628;
+  --line: #22304f;
+  --line-soft: #1b2745;
+  --ink: #eef2ff;
+  --ink2: #a8b6d8;
+  --muted: #5f7099;
+  --amber: #f5a524;
+  --amber-soft: #fbbf24;
+  --blue: #5aa9ff;
+  --pink: #ff7aa8;
+  --rose: #fb7185;
+  --link: #46587f;
+  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    'Helvetica Neue', Arial, sans-serif;
+  --font-display: 'Space Grotesk', 'Inter', -apple-system, sans-serif;
+  --font-arabic: 'Aref Ruqaa', 'Amiri', serif;
+  /* warm incense tint used by the smoke canvas */
+  --smoke-tint: 206, 178, 142;
+}
+
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
-html, body {
+
+html,
+body {
   margin: 0;
   padding: 0;
   height: 100%;
   width: 100%;
   overflow: hidden;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  background: #f0f2f5;
-  color: #1e293b;
+  font-family: var(--font-ui);
+  background: var(--bg0);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
 }
+
 #app {
   height: 100%;
   width: 100%;
+}
+
+::selection {
+  background: rgba(245, 165, 36, 0.35);
+}
+
+/* Slim dark scrollbars */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #22304f;
+  border-radius: 6px;
+  border: 2px solid var(--bg0);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #2e4068;
 }

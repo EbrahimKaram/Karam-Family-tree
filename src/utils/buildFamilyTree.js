@@ -39,14 +39,24 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
   const childrenBySingle = new Map()
 
   people.forEach(p => {
-    if (p.father_id && p.mother_id && peopleMap.has(p.father_id) && peopleMap.has(p.mother_id)) {
+    const hasF = p.father_id && peopleMap.has(p.father_id)
+    const hasM = p.mother_id && peopleMap.has(p.mother_id)
+    if (hasF && hasM) {
       const key = coupleKey(p.father_id, p.mother_id)
       if (!childrenByCouple.has(key)) childrenByCouple.set(key, [])
       childrenByCouple.get(key).push(p.id)
-    } else if (p.father_id && peopleMap.has(p.father_id)) {
+      // Fallback: also reachable under each single parent. If the parents'
+      // marriage is removed (divorce), the child still renders under the
+      // first-laid-out parent instead of vanishing. Dedupe + the `processed`
+      // set in buildUnit keep this from double-rendering while married.
+      for (const par of [p.father_id, p.mother_id]) {
+        if (!childrenBySingle.has(par)) childrenBySingle.set(par, [])
+        childrenBySingle.get(par).push(p.id)
+      }
+    } else if (hasF) {
       if (!childrenBySingle.has(p.father_id)) childrenBySingle.set(p.father_id, [])
       childrenBySingle.get(p.father_id).push(p.id)
-    } else if (p.mother_id && peopleMap.has(p.mother_id)) {
+    } else if (hasM) {
       if (!childrenBySingle.has(p.mother_id)) childrenBySingle.set(p.mother_id, [])
       childrenBySingle.get(p.mother_id).push(p.id)
     }
