@@ -123,6 +123,13 @@ export function useFamilyTree() {
     return newMarriage
   }
 
+  function removeMarriage(marriageId) {
+    marriages.value = marriages.value.filter(m => m.id !== marriageId)
+    // Children keep their father_id/mother_id; the tree layout falls back to
+    // showing them under a single parent so nobody vanishes after a divorce.
+    saveToStorage()
+  }
+
   function addChild(fatherId, motherId) {
     const child = addPerson({
       first_name: 'New',
@@ -215,6 +222,7 @@ export function useFamilyTree() {
     addPerson,
     deletePerson,
     addMarriage,
+    removeMarriage,
     addChild,
     addSpouse,
     addParents,
