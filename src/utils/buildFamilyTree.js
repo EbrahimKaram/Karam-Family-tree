@@ -22,7 +22,7 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
   const LEVEL_H = 200
   const SIBLING_GAP = 50
   const TREE_GAP = 140
-  const INLAW_LANE_DY = 32
+  const INLAW_LANE_DY = 22
 
   const peopleMap = new Map(people.map(p => [p.id, p]))
   const personIndex = new Map(people.map((p, i) => [p.id, i]))
