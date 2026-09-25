@@ -486,7 +486,9 @@ function renderSpringy(nodes, links, NW, NH, hw, hh, genderColor) {
   // ghosts of just-removed nodes, shrinking out of the tree
   const ghostG = zoomG.append('g').attr('class', 'ghosts-layer').attr('pointer-events', 'none')
   for (const sp of ghosts.values()) {
-    const gg = ghostG.append('g').attr('class', 'node ghost')
+    // bind the datum: without it every d => ... accessor in the card
+    // builder throws and leaves a stray empty rect behind
+    const gg = ghostG.append('g').datum(sp.d).attr('class', 'node ghost')
     buildPersonCard(gg, NW, NH, hw, hh, genderColor)
     sp.el = gg.node()
     applyTransform(sp)
