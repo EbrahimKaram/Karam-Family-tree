@@ -338,7 +338,11 @@ function updateLinks() {
         } else if (sg.kind === 'trunk') {
           sg.str = easeBlend(sg.str, parentDragged ? 1 : 0)
           const t = sg.str
-          sg.el.attr('x1', lerp(px, dSp.x, t)).attr('y1', lerp(py, dSp.y, t))
+          // dSp is null when nobody is dragged: guard it, since JS evaluates
+          // lerp() arguments eagerly (a null deref here kills the whole render)
+          const dx = dSp ? dSp.x : px
+          const dy = dSp ? dSp.y : py
+          sg.el.attr('x1', lerp(px, dx, t)).attr('y1', lerp(py, dy, t))
             .attr('x2', lerp(px, barMidX, t)).attr('y2', midY)
         } else if (sg.kind === 'bar') {
           if (sk.length < 2) { sg.el.attr('opacity', 0); continue }
