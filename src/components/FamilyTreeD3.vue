@@ -325,9 +325,22 @@ function updateLinks() {
       let top = Infinity
       for (const k of sk) top = Math.min(top, k.y - hh)
       const midY = py + (top - py) / 2
+      // bar center from non-dragged kids; with every kid dragged (single
+      // child) the trunk just stays vertical under the parents
       let mn = Infinity, mx = -Infinity
-      for (const k of sk) { mn = Math.min(mn, k.x); mx = Math.max(mx, k.x) }
-      const barMidX = (mn + mx) / 2
+      for (const k of spanKids) { mn = Math.min(mn, k.x); mx = Math.max(mx, k.x) }
+      const barMidX = spanKids.length ? (mn + mx) / 2 : px
+      // single married child: the trunk (at px) and the child's drop (at the
+      // child's card center) need a short bridge, otherwise they hang disjoint
+      const bridgePts = sk.map(k => k.x)
+      if (sk.length === 1 && Math.abs(sk[0].x - px) > 0.5) bridgePts.push(px)
+      // a dragged single child already connects via its straight drop —
+      // the bridge would just chase it, so hide it while dragged
+      const drawBridge = bridgePts.length > 1
+        && !(sk.length === 1 && dragged && sk[0].id === dragged)
+      // at rest the trunk lands on the bridge's parent-side end (px), keeping
+      // it vertical; when a parent is dragged it eases toward the bar center
+      const trunkRestX = (drawBridge && sk.length === 1) ? px : barMidX
       for (const sg of draw.segs) {
         if (sg.kind === 'couple') {
           // a dragged spouse already reaches its partner through the marriage
@@ -343,11 +356,12 @@ function updateLinks() {
           const dx = dSp ? dSp.x : px
           const dy = dSp ? dSp.y : py
           sg.el.attr('x1', lerp(px, dx, t)).attr('y1', lerp(py, dy, t))
-            .attr('x2', lerp(px, barMidX, t)).attr('y2', midY)
+            .attr('x2', lerp(trunkRestX, barMidX, t)).attr('y2', midY)
         } else if (sg.kind === 'bar') {
-          if (sk.length < 2) { sg.el.attr('opacity', 0); continue }
+          if (!drawBridge) { sg.el.attr('opacity', 0); continue }
           sg.el.attr('opacity', 0.9)
-            .attr('x1', mn).attr('y1', midY).attr('x2', mx).attr('y2', midY)
+            .attr('x1', Math.min(...bridgePts)).attr('y1', midY)
+            .attr('x2', Math.max(...bridgePts)).attr('y2', midY)
         } else if (sg.kind === 'drop') {
           const k = springs.get(sg.kid)
           if (!k || !k.el) continue
@@ -478,7 +492,9 @@ function renderSpringy(nodes, links, NW, NH, hw, hh, genderColor) {
       const segs = []
       if (L.s) segs.push({ el: mkLine(C.link, 2), kind: 'couple' })
       segs.push({ el: mkLine(C.link, 2), kind: 'trunk' })
-      if (L.kids.length > 1) segs.push({ el: mkLine(C.link, 2), kind: 'bar' })
+      // always present: hidden unless it spans 2+ kids or bridges a single
+      // married child's offset drop back to the trunk
+      segs.push({ el: mkLine(C.link, 2), kind: 'bar' })
       for (const kid of L.kids) segs.push({ el: mkLine(C.link, 2), kind: 'drop', kid })
       linkDraws.push({ L, segs })
     }
@@ -493,6 +509,12 @@ function renderSpringy(nodes, links, NW, NH, hw, hh, genderColor) {
     .attr('class', d => 'node' + (d.id === props.selectedPersonId ? ' selected' : ''))
     .style('cursor', 'grab')
     .on('pointerdown', onNodePointerDown)
+    .on('dblclick', (event, d) => {
+      // double-click expands/collapses descendants (zoom-on-double-click is disabled)
+      event.stopPropagation()
+      event.preventDefault()
+      if (d.hasChildren) emit('toggle-collapse', d.collapseId)
+    })
     .on('pointerenter', (event, d) => hoverScale(d.id, 1.07))
     .on('pointerleave', (event, d) => hoverScale(d.id, 1))
     .on('contextmenu', (event, d) => {
@@ -939,6 +961,8 @@ onMounted(() => {
   zoomG = svg.append('g')
   zoomBehavior = d3.zoom().scaleExtent([0.1, 4]).on('zoom', e => zoomG.attr('transform', e.transform))
   svg.call(zoomBehavior)
+  // double-click is expand/collapse on a node, not zoom
+  svg.on('dblclick.zoom', null)
   svg.on('contextmenu', e => e.preventDefault())
   window.addEventListener('click', closeCtx)
   window.addEventListener('keydown', onKeyDown)
@@ -997,9 +1021,6 @@ function render() {
         .attr('opacity', 0.9)
     } else if (link.type === 'family') {
       const { parentX, parentY, coupleY, children } = link
-      const xs = children.map(c => c.x)
-      const minX = Math.min(...xs)
-      const maxX = Math.max(...xs)
       const midY = parentY + (children[0].y - parentY) / 2
 
       // if couple: draw connector from couple midpoint down through the card gap
@@ -1016,11 +1037,15 @@ function render() {
         .attr('x2', parentX).attr('y2', midY)
         .attr('stroke', C.link).attr('stroke-width', 2).attr('opacity', 0.85)
 
-      // horizontal bar spanning all children
-      if (children.length > 1) {
+      // horizontal bar spanning all children — and, for a single married child,
+      // the short bridge from the trunk (parentX) to the child's drop, which
+      // would otherwise hang disjoint from the trunk
+      const barXs = children.map(c => c.x)
+      if (barXs.length === 1 && Math.abs(barXs[0] - parentX) > 0.5) barXs.push(parentX)
+      if (barXs.length > 1) {
         linkG.append('line')
-          .attr('x1', minX).attr('y1', midY)
-          .attr('x2', maxX).attr('y2', midY)
+          .attr('x1', Math.min(...barXs)).attr('y1', midY)
+          .attr('x2', Math.max(...barXs)).attr('y2', midY)
           .attr('stroke', C.link).attr('stroke-width', 2).attr('opacity', 0.85)
       }
 
@@ -1046,6 +1071,12 @@ function render() {
     .on('click', (event, d) => {
       event.stopPropagation()
       emit('select-person', d.person)
+    })
+    .on('dblclick', (event, d) => {
+      // double-click expands/collapses descendants (zoom-on-double-click is disabled)
+      event.stopPropagation()
+      event.preventDefault()
+      if (d.hasChildren) emit('toggle-collapse', d.collapseId)
     })
     .on('contextmenu', (event, d) => {
       event.preventDefault()
