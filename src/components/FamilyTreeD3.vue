@@ -378,7 +378,11 @@ function updateLinks() {
           sg.el.attr('opacity', 0.9 * (1 - sg.fade))
             .attr('x1', px).attr('y1', p.y).attr('x2', px).attr('y2', py)
         } else if (sg.kind === 'trunk') {
-          sg.str = easeBlend(sg.str, parentDragged ? 1 : 0)
+          // while a parent is dragged the trunk eases toward the bar center —
+          // except for in-law connectors, where the child sits far off to the
+          // side and the morph reads as a stray diagonal; those stay vertical
+          // under the couple (px already tracks the dragged parent)
+          sg.str = easeBlend(sg.str, (parentDragged && !L.inLaw) ? 1 : 0)
           const t = sg.str
           // dSp is null when nobody is dragged: guard it, since JS evaluates
           // lerp() arguments eagerly (a null deref here kills the whole render)
