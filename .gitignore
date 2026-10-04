@@ -14,4 +14,9 @@ packages/template-compiler/browser.js
 .vscode
 dist
 temp
+# Raw family registers may contain real PII (national IDs) — never commit.
+# Keep them local; seed the app via src/data/people.json (anonymized).
+*.xlsx
+*.xls
+data/*.xlsx
 types/v3-generated.d.ts
