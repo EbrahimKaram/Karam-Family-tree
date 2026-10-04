@@ -6,4 +6,7 @@ export default defineConfig({
   // Relative asset paths so the built app works under any sub-path,
   // e.g. GitHub Pages project sites (user.github.io/Karam-Family-tree/).
   base: './',
+  test: {
+    environment: 'happy-dom'
+  }
 })

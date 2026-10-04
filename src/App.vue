@@ -31,6 +31,8 @@
       </div>
 
       <div class="topbar-actions">
+        <button class="btn-ghost" @click="doUndo" :disabled="!canUndo" title="Undo last change">Undo</button>
+        <button class="btn-ghost" @click="doRedo" :disabled="!canRedo" title="Redo">Redo</button>
         <button class="btn-primary" @click="onAddRootPerson">+ Add Person</button>
         <button class="btn-ghost" @click="doReset">Reset Data</button>
       </div>
@@ -81,6 +83,10 @@ const {
   treeData,
   collapsedIds,
   selectedPersonId,
+  canEdit,
+  lastError,
+  canUndo,
+  canRedo,
   loadData,
   resetToSeed,
   updatePerson,
@@ -94,8 +100,14 @@ const {
   toggleCollapse,
   getPersonById,
   getMarriagesForPerson,
-  getSpouseInMarriage
+  getSpouseInMarriage,
+  undo,
+  redo
 } = useFamilyTree()
+
+function showGuardError(fallback) {
+  alert(lastError.value || fallback)
+}
 
 onMounted(() => {
   loadData()
@@ -173,8 +185,16 @@ function onSelectPerson(person) {
 }
 
 function onSavePerson(updated) {
-  updatePerson(updated)
+  if (!updatePerson(updated)) showGuardError('Could not save.')
   // keep sidebar open so user can continue editing
+}
+
+function doUndo() {
+  if (!undo()) showGuardError('Nothing to undo.')
+}
+
+function doRedo() {
+  if (!redo()) showGuardError('Nothing to redo.')
 }
 
 function onDeletePerson(id) {
@@ -200,11 +220,11 @@ function onAddChild(parentId) {
 }
 
 function onAddSpouse(personId) {
-  addSpouse(personId)
+  if (!addSpouse(personId)) showGuardError('Could not add spouse.')
 }
 
 function onAddParents(personId) {
-  addParents(personId)
+  if (!addParents(personId)) showGuardError('Could not add parents.')
 }
 
 function onToggleCollapse(personId) {
@@ -212,7 +232,7 @@ function onToggleCollapse(personId) {
 }
 
 function onAddMarriageFromSidebar(marriage) {
-  addMarriage(marriage)
+  if (!addMarriage(marriage)) showGuardError('Could not link spouse.')
 }
 
 function onRemoveMarriage(marriageId) {
@@ -221,6 +241,7 @@ function onRemoveMarriage(marriageId) {
 
 function onAddRootPerson() {
   const p = addPerson({})
+  if (!p) { showGuardError('Could not add person.'); return }
   selectedPersonId.value = p.id
 }
 </script>
@@ -425,6 +446,16 @@ function onAddRootPerson() {
   background: var(--card);
   color: var(--ink);
   border-color: #33477a;
+}
+
+.btn-ghost:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.btn-primary:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .app-main {

@@ -61,7 +61,8 @@
           </li>
         </ul>
         <p v-else class="empty">No marriages recorded.</p>
-        <div class="link-spouse-row">
+        <p v-if="hasSpouse" class="empty">Only one spouse per person is supported — remove the current marriage to link a different spouse. Children stay linked.</p>
+        <div v-else class="link-spouse-row">
           <select v-model="newSpouseId" class="spouse-select">
             <option value="">— Link existing person as spouse —</option>
             <option v-for="p in linkableSpouses" :key="p.id" :value="p.id">
@@ -102,6 +103,8 @@ loadForm()
 watch(() => props.person, loadForm)
 
 const isNew = computed(() => !props.person || props.person.first_name === 'New')
+
+const hasSpouse = computed(() => props.marriages.length > 0)
 
 const marriageList = computed(() => {
   return props.marriages.map(m => {

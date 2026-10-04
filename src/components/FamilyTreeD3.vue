@@ -12,8 +12,8 @@
       @click.stop
     >
       <button @click="ctxAction('addChild')">Add child</button>
-      <button @click="ctxAction('addSpouse')">Add spouse</button>
-      <button @click="ctxAction('addParents')">Add parents</button>
+      <button @click="ctxAction('addSpouse')" v-if="!ctx.hasSpouse">Add spouse</button>
+      <button @click="ctxAction('addParents')" v-if="!ctx.hasParents">Add parents</button>
       <button @click="ctxAction('toggleCollapse')" v-if="ctx.hasChildren">
         {{ ctx.isCollapsed ? 'Expand' : 'Collapse' }}
       </button>
@@ -50,7 +50,11 @@ const props = defineProps({
   selectedPersonId: { type: String, default: null },
   recenterKey: { type: Number, default: 0 },
   focusPersonId: { type: String, default: null },
-  focusKey: { type: Number, default: 0 }
+  focusKey: { type: Number, default: 0 },
+  // Phase 3: set false for viewer-role users (Google sign-in). Hides the
+  // edit context menu; the composable's canEdit independently rejects
+  // any mutation that slips through.
+  editable: { type: Boolean, default: true }
 })
 
 const emit = defineEmits([
@@ -67,11 +71,38 @@ const containerRef = ref(null)
 const svgRef = ref(null)
 const starsRef = ref(null)
 
-const ctx = ref({ visible: false, x: 0, y: 0, personId: null, collapseId: null, hasChildren: false, isCollapsed: false, canRemoveMarriage: false, singleMarriageId: null })
+const ctx = ref({ visible: false, x: 0, y: 0, personId: null, collapseId: null, hasChildren: false, isCollapsed: false, canRemoveMarriage: false, singleMarriageId: null, hasParents: false, hasSpouse: false })
 
 function closeCtx() { ctx.value.visible = false }
 
 function onKeyDown(e) { if (e.key === 'Escape') closeCtx() }
+
+// Single place that builds the right-click menu state, so the springy and
+// static render paths can't drift apart. Guard flags (hasSpouse/hasParents)
+// mirror the composable's single-spouse / no-orphan rules.
+function openCtx(event, d) {
+  event.preventDefault()
+  event.stopPropagation()
+  if (!props.editable) return
+  const rect = containerRef.value.getBoundingClientRect()
+  const personMarriages = (props.data.marriages || []).filter(
+    m => m.person_a_id === d.id || m.person_b_id === d.id
+  )
+  const person = (props.data.people || []).find(p => p.id === d.id)
+  ctx.value = {
+    visible: true,
+    x: event.clientX - rect.left + 4,
+    y: event.clientY - rect.top + 4,
+    personId: d.id,
+    collapseId: d.collapseId,
+    hasChildren: d.hasChildren,
+    isCollapsed: d.isCollapsed,
+    canRemoveMarriage: personMarriages.length === 1,
+    singleMarriageId: personMarriages.length === 1 ? personMarriages[0].id : null,
+    hasParents: !!(person && (person.father_id || person.mother_id)),
+    hasSpouse: personMarriages.length > 0
+  }
+}
 
 function ctxAction(action) {
   const id = ctx.value.personId
@@ -593,25 +624,7 @@ function renderSpringy(nodes, links, NW, NH, hw, hh, genderColor) {
     })
     .on('pointerenter', (event, d) => hoverScale(d.id, 1.07))
     .on('pointerleave', (event, d) => hoverScale(d.id, 1))
-    .on('contextmenu', (event, d) => {
-      event.preventDefault()
-      event.stopPropagation()
-      const rect = containerRef.value.getBoundingClientRect()
-      const personMarriages = (props.data.marriages || []).filter(
-        m => m.person_a_id === d.id || m.person_b_id === d.id
-      )
-      ctx.value = {
-        visible: true,
-        x: event.clientX - rect.left + 4,
-        y: event.clientY - rect.top + 4,
-        personId: d.id,
-        collapseId: d.collapseId,
-        hasChildren: d.hasChildren,
-        isCollapsed: d.isCollapsed,
-        canRemoveMarriage: personMarriages.length === 1,
-        singleMarriageId: personMarriages.length === 1 ? personMarriages[0].id : null
-      }
-    })
+    .on('contextmenu', (event, d) => openCtx(event, d))
 
   groups.each(function (d) {
     buildPersonCard(d3.select(this), NW, NH, hw, hh, genderColor)
@@ -1186,27 +1199,7 @@ function render() {
       cancelPendingSelect()
       if (d.hasChildren) emit('toggle-collapse', d.collapseId)
     })
-    .on('contextmenu', (event, d) => {
-      event.preventDefault()
-      event.stopPropagation()
-      const rect = containerRef.value.getBoundingClientRect()
-      const personMarriages = (props.data.marriages || []).filter(
-        m => m.person_a_id === d.id || m.person_b_id === d.id
-      )
-      ctx.value = {
-        visible: true,
-        x: event.clientX - rect.left + 4,
-        y: event.clientY - rect.top + 4,
-        personId: d.id,
-        collapseId: d.collapseId,
-        hasChildren: d.hasChildren,
-        isCollapsed: d.isCollapsed,
-        // Shortcut only when unambiguous; multiple marriages are managed
-        // from the sidebar list.
-        canRemoveMarriage: personMarriages.length === 1,
-        singleMarriageId: personMarriages.length === 1 ? personMarriages[0].id : null
-      }
-    })
+    .on('contextmenu', (event, d) => openCtx(event, d))
 
   buildPersonCard(groups, NW, NH, hw, hh, genderColor)
 

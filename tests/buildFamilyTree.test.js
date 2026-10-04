@@ -1,0 +1,100 @@
+import { describe, it, expect } from 'vitest'
+import { buildFamilyTree } from '../src/utils/buildFamilyTree'
+
+const person = (id, extra = {}) => ({
+  id,
+  first_name: id,
+  last_name: '',
+  first_name_ar: '',
+  last_name_ar: '',
+  gender: 'Male',
+  birthday: '',
+  father_id: null,
+  mother_id: null,
+  religion: '',
+  national_id: '',
+  registration: '',
+  notes: '',
+  photo_url: '',
+  ...extra
+})
+
+const marriage = (id, a, b) => ({ id, person_a_id: a, person_b_id: b, marriage_date: '', notes: '' })
+
+describe('buildFamilyTree', () => {
+  it('returns empty for no people', () => {
+    const r = buildFamilyTree([], [])
+    expect(r.nodes).toEqual([])
+    expect(r.links).toEqual([])
+  })
+
+  it('lays out a single person with no links', () => {
+    const r = buildFamilyTree([person('p1')], [])
+    expect(r.nodes.length).toBe(1)
+    expect(r.links.length).toBe(0)
+  })
+
+  it('lays out a couple with children under the midpoint', () => {
+    const people = [
+      person('dad'),
+      person('mom', { gender: 'Female' }),
+      person('kid', { father_id: 'dad', mother_id: 'mom' })
+    ]
+    const marriages = [marriage('m1', 'dad', 'mom')]
+    const r = buildFamilyTree(people, marriages, new Set())
+    expect(r.nodes.length).toBe(3)
+    const kinds = r.links.map(l => l.type).sort()
+    expect(kinds).toEqual(['family', 'marriage'])
+    const fam = r.links.find(l => l.type === 'family')
+    const dad = r.nodes.find(n => n.id === 'dad')
+    const mom = r.nodes.find(n => n.id === 'mom')
+    expect(fam.parentX).toBeCloseTo((dad.x + mom.x) / 2)
+  })
+
+  it('hides descendants of collapsed units', () => {
+    const people = [
+      person('dad'),
+      person('mom', { gender: 'Female' }),
+      person('kid', { father_id: 'dad', mother_id: 'mom' })
+    ]
+    const marriages = [marriage('m1', 'dad', 'mom')]
+    const open = buildFamilyTree(people, marriages, new Set())
+    expect(open.nodes.length).toBe(3)
+    const dadUnit = open.nodes.find(n => n.id === 'dad')
+    const shut = buildFamilyTree(people, marriages, new Set([dadUnit.collapseId]))
+    expect(shut.nodes.length).toBe(2)
+  })
+
+  it('renders only the first concurrent marriage (single-spouse model)', () => {
+    // A person with two live marriages: the layout pairs the first one;
+    // the second marriage gets no link. The composable guards prevent
+    // reaching this state via UI — this test pins the documented behavior.
+    const people = [person('a'), person('b'), person('c')]
+    const marriages = [marriage('m1', 'a', 'b'), marriage('m2', 'a', 'c')]
+    const r = buildFamilyTree(people, marriages, new Set())
+    expect(r.nodes.length).toBe(3)
+    expect(r.links.filter(l => l.type === 'marriage').length).toBe(1)
+  })
+
+  it('connects in-law parents to their child in a separate lane', () => {
+    // Couple kid+wife; kid's parents (gf/gm) and wife's parents (wf/wm).
+    const people = [
+      person('gf'),
+      person('gm', { gender: 'Female' }),
+      person('wf'),
+      person('wm', { gender: 'Female' }),
+      person('kid', { father_id: 'gf', mother_id: 'gm' }),
+      person('wife', { father_id: 'wf', mother_id: 'wm', gender: 'Female' })
+    ]
+    const marriages = [
+      marriage('m1', 'gf', 'gm'),
+      marriage('m2', 'wf', 'wm'),
+      marriage('m3', 'kid', 'wife')
+    ]
+    const r = buildFamilyTree(people, marriages, new Set())
+    expect(r.nodes.length).toBe(6)
+    const inLaw = r.links.filter(l => l.inLaw)
+    expect(inLaw.length).toBe(1)
+    expect(inLaw[0].laneDy).toBeGreaterThan(0)
+  })
+})
