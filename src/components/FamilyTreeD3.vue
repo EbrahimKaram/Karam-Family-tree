@@ -126,7 +126,7 @@ function cardOpts(NW, NH, hw, hh, genderColor) {
 // sleeps once everything has settled.
 const REDUCED = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-const springs = new Map() // id -> {x,y,vx,vy,tx,ty,hx,hy,s,vs,ts,hold,dead,el,d}
+const springs = new Map() // id -> {x,y,vx,vy,tx,ty,hx,hy,s,vs,ts,baseS,mult,hold,dead,el,d}
 const ghosts = new Map()  // id -> spring of a removed node, shrinking out
 let liveLinks = []        // link descriptors referencing node ids
 let linkDraws = []        // { L, segs: [{el, kind, kid}] } live SVG segments
@@ -153,6 +153,14 @@ function scheduleSelect(person) {
 }
 function cancelPendingSelect() {
   if (pendingSelectTimer) { clearTimeout(pendingSelectTimer); pendingSelectTimer = 0 }
+}
+
+// CodeFlower-style collapse growth: persistent per-card base scale derived
+// from the node's hidden descendant count. Both spouses in a couple carry
+// identical values so father + mother cards grow/shrink together.
+// Transient effects (hover/drag/focus) multiply on top via sp.mult.
+function baseScaleFor(n) {
+  return n?.collapseScale ?? 1
 }
 
 function applyTransform(sp) {
@@ -373,13 +381,17 @@ function reconcileSprings(nodes) {
   for (const id of [...ghosts.keys()]) {
     if (nodeIds.has(id)) {
       const sp = springs.get(id)
+      const n = nodes.find(n => n.id === id)
       sp.dead = false
-      sp.ts = 1
+      sp.baseS = baseScaleFor(n || sp.d)
+      sp.mult = 1
+      sp.ts = sp.baseS
       ghosts.delete(id)
     }
   }
   const firstBloom = isFirstRender && springs.size === 0
   for (const n of nodes) {
+    const baseS = baseScaleFor(n)
     let sp = springs.get(n.id)
     if (!sp) {
       // new cards bloom from their parent's spot when expanding, else in place
@@ -390,7 +402,8 @@ function reconcileSprings(nodes) {
         id: n.id, d: n,
         x: sx, y: sy, vx: 0, vy: 0,
         tx: n.x, ty: n.y, hx: n.x, hy: n.y,
-        s: 0.01, vs: 0, ts: 1,
+        s: 0.01, vs: 0, ts: baseS,
+        baseS, mult: 1,
         hold: firstBloom ? 6 + Math.round(n.y / 200) * 5 : 0,
         dead: false, el: null
       })
@@ -399,6 +412,11 @@ function reconcileSprings(nodes) {
       sp.hx = n.x
       sp.hy = n.y
       if (!dragD || dragD.id !== n.id) { sp.tx = n.x; sp.ty = n.y }
+      // collapse / expand: retarget the persistent base
+      // scale so the card grows (absorb) or shrinks (release) elastically.
+      // Preserve any active transient multiplier (hover/drag/focus).
+      sp.baseS = baseS
+      if (!sp.dead) sp.ts = sp.baseS * (sp.mult || 1)
     }
   }
 }
@@ -594,13 +612,15 @@ function onNodePointerUp(event) {
   if (sp && !sp.dead) {
     if (sp.el) sp.el.style.cursor = ''
     if (wasDrag) {
-      // let go: spring home with a little release pop
+      // let go: spring home with a little release pop on top of the
+      // persistent collapse base scale
       sp.tx = sp.hx
       sp.ty = sp.hy
-      sp.ts = 1.06
+      sp.mult = 1.06
+      sp.ts = (sp.baseS || 1) * sp.mult
       setTimeout(() => {
         const s2 = springs.get(d.id)
-        if (s2 && !s2.dead) { s2.ts = 1; wakeTick() }
+        if (s2 && !s2.dead) { s2.mult = 1; s2.ts = s2.baseS || 1; wakeTick() }
       }, 160)
     } else if (!(event.target.closest && event.target.closest('.collapse-btn'))) {
       scheduleSelect(d.person)
@@ -612,18 +632,19 @@ function onNodePointerUp(event) {
 function hoverScale(id, v) {
   if (dragD && dragD.id === id) return
   const sp = springs.get(id)
-  if (sp && !sp.dead) { sp.ts = v; wakeTick() }
+  if (sp && !sp.dead) { sp.mult = v; sp.ts = (sp.baseS || 1) * v; wakeTick() }
 }
 
 function pulseFocus(id) {
   if (REDUCED || !id) return
   const sp = springs.get(id)
   if (sp && !sp.dead) {
-    sp.ts = 1.35
+    sp.mult = 1.35
+    sp.ts = (sp.baseS || 1) * sp.mult
     wakeTick()
     setTimeout(() => {
       const s2 = springs.get(id)
-      if (s2 && !s2.dead) { s2.ts = 1; wakeTick() }
+      if (s2 && !s2.dead) { s2.mult = 1; s2.ts = s2.baseS || 1; wakeTick() }
     }, 550)
   }
 }
@@ -814,7 +835,10 @@ function render() {
     .enter()
     .append('g')
     .attr('class', d => 'node' + (d.id === props.selectedPersonId ? ' selected' : ''))
-    .attr('transform', d => 'translate(' + d.x + ',' + d.y + ')')
+    .attr('transform', d => {
+      const b = baseScaleFor(d)
+      return 'translate(' + d.x + ',' + d.y + ')' + (b !== 1 ? ' scale(' + b.toFixed(3) + ')' : '')
+    })
     .style('cursor', 'pointer')
     .on('click', (event, d) => {
       event.stopPropagation()

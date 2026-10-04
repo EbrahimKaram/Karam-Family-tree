@@ -65,6 +65,31 @@ describe('buildFamilyTree', () => {
     expect(shut.nodes.length).toBe(2)
   })
 
+  it('grows both spouses uniformly when descendants collapse', () => {
+    const people = [
+      person('dad'),
+      person('mom', { gender: 'Female' }),
+      person('kid', { father_id: 'dad', mother_id: 'mom' }),
+      person('grandkid', { father_id: 'kid' })
+    ]
+    const marriages = [marriage('m1', 'dad', 'mom')]
+    const open = buildFamilyTree(people, marriages, new Set())
+    for (const n of open.nodes) {
+      expect(n.hiddenCount).toBe(0)
+      expect(n.collapseScale).toBe(1.0)
+    }
+    const dadUnit = open.nodes.find(n => n.id === 'dad')
+    const shut = buildFamilyTree(people, marriages, new Set([dadUnit.collapseId]))
+    const dad = shut.nodes.find(n => n.id === 'dad')
+    const mom = shut.nodes.find(n => n.id === 'mom')
+    // kid + grandkid absorbed
+    expect(dad.hiddenCount).toBe(2)
+    expect(mom.hiddenCount).toBe(2)
+    // father and mother side share the same growth
+    expect(mom.collapseScale).toBe(dad.collapseScale)
+    expect(dad.collapseScale).toBeGreaterThan(1.0)
+  })
+
   it('renders only the first concurrent marriage (single-spouse model)', () => {
     // A person with two live marriages: the layout pairs the first one;
     // the second marriage gets no link. The composable guards prevent

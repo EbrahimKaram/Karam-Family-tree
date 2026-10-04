@@ -105,11 +105,23 @@ export function buildPersonCard(g, { NW, NH, hw, hh, genderColor, defs, selected
     .append('circle')
     .attr('class', 'collapse-btn')
     .attr('cx', d => d.collapseIndicatorOffsetX).attr('cy', hh + 4)
-    .attr('r', 9)
+    .attr('r', d => d.isCollapsed && (d.hiddenCount || 0) > 9 ? 11 : 9)
     .attr('fill', d => d.isCollapsed ? C.selected : '#101a30')
     .attr('stroke', d => d.isCollapsed ? C.selected : '#3b4f7d')
     .attr('stroke-width', 1.25)
     .style('cursor', 'pointer')
+    .append('title')
+    .text(d => {
+      if (!d.hasChildren) return ''
+      const n = d.hiddenCount || 0
+      return d.isCollapsed
+        ? (n + ' hidden descendant' + (n === 1 ? '' : 's') + ' — click to expand')
+        : 'Click to collapse descendants'
+    })
+
+  // re-select the circle for the click handler (title is a child, not a sibling)
+  collapseBtn
+    .selectAll('circle.collapse-btn')
     .on('click', (event, d) => {
       event.stopPropagation()
       onToggleCollapse(d.collapseId)
@@ -119,9 +131,14 @@ export function buildPersonCard(g, { NW, NH, hw, hh, genderColor, defs, selected
     .append('text')
     .attr('x', d => d.collapseIndicatorOffsetX).attr('y', hh + 8)
     .attr('text-anchor', 'middle')
-    .attr('font-size', '11px')
+    .attr('font-size', d => d.isCollapsed && (d.hiddenCount || 0) > 1 ? '9px' : '11px')
     .attr('font-weight', '600')
     .attr('fill', d => d.isCollapsed ? '#241503' : '#a8b6d8')
     .attr('pointer-events', 'none')
-    .text(d => d.isCollapsed ? '+' : String.fromCharCode(8722))
+    .text(d => {
+      if (!d.isCollapsed) return String.fromCharCode(8722)
+      const n = d.hiddenCount || 0
+      if (n <= 1) return '+'
+      return '+' + (n > 99 ? '99+' : n)
+    })
 }

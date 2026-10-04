@@ -2,17 +2,24 @@
  * Transforms flat people[] + marriages[] into positioned nodes and links
  * for D3 rendering with couple-aware layout.
  *
+ * CodeFlower-style collapse growth: a collapsed unit absorbs its hidden
+ * descendants and its card(s) scale up uniformly (both spouses share the
+ * same scale — father and mother side grow together). Expanding shrinks
+ * them back to 1.0. Each node carries hiddenCount + collapseScale so the
+ * renderer can grow/shrink cards elastically without rebuilding the layout.
+ *
  * Supports multiple disconnected family branches and collapse/expand.
  *
  * Dual parents: when both spouses have their own (different) parents, the
  * couple hangs under the earlier-established set and the other set is laid
  * out as its own in-law tree beside the main one — on the side its child
  * sits on, vertically aligned one level above the claimant like normal
- * parents — joined to their child by a standard family connector running in
- * its own lane (offset below the main bar) so it never overlaps the other
- * parents' family bar. Both spouses stay visibly connected to their own
- * parents instead of one spouse being pulled out of their parents' tree.
- */
+  * parents — joined to their child by a standard family connector running in
+  * its own lane (offset below the main bar) so it never overlaps the other
+  * parents' family bar. Both spouses stay visibly connected to their own
+  * parents instead of one spouse being pulled out of their parents' tree.
+  */
+import { collapseScale, hiddenDescendantCount } from './collapseScale'
 export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
   if (!people.length) return { nodes: [], links: [], totalWidth: 0, totalHeight: 0 }
 
@@ -141,6 +148,14 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
     unit.isCollapsed = unit.hasChildren && collapsedIds.has(unit.collapseId)
   }
 
+  // CodeFlower-style growth: how many person-cards each collapsed unit
+  // absorbed, + both candidate scales. Identical for both spouses so the
+  // father and mother cards grow/shrink together.
+  for (const unit of units) {
+    unit.hiddenCount = hiddenDescendantCount(unit)
+    unit.collapseScale = collapseScale(unit.hiddenCount)
+  }
+
   const hw = NODE_W / 2
   const hh = NODE_H / 2
 
@@ -173,6 +188,8 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
         isCollapsed: unit.isCollapsed,
         collapseId: unit.collapseId,
         isPrimary,
+        hiddenCount: unit.hiddenCount,
+        collapseScale: unit.collapseScale,
         collapseIndicatorOffsetX: isPrimary && unit.spouse ? hw + COUPLE_GAP / 2 : 0
       })
     }
