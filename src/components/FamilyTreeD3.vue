@@ -308,12 +308,18 @@ function updateLinks() {
             .attr('x1', px).attr('y1', p.y).attr('x2', px).attr('y2', py)
         } else if (sg.kind === 'trunk') {
           sg.str = easeBlend(sg.str, parentDragged ? 1 : 0)
+          // a dragged single child already connects straight to its parents
+          // through its own drop — the trunk would dangle from (px,py) down
+          // to an empty midY that tracks the cursor, so fade it out (same
+          // condition that hides the bridge below)
+          sg.fade = easeBlend(sg.fade, (sk.length === 1 && dragged && sk[0].id === dragged) ? 1 : 0)
           const t = sg.str
           // dSp is null when nobody is dragged: guard it, since JS evaluates
           // lerp() arguments eagerly (a null deref here kills the whole render)
           const dx = dSp ? dSp.x : px
           const dy = dSp ? dSp.y : py
-          sg.el.attr('x1', lerp(px, dx, t)).attr('y1', lerp(py, dy, t))
+          sg.el.attr('opacity', 0.9 * (1 - sg.fade))
+            .attr('x1', lerp(px, dx, t)).attr('y1', lerp(py, dy, t))
             .attr('x2', lerp(trunkRestX, barMidX, t)).attr('y2', midY)
         } else if (sg.kind === 'bar') {
           if (!drawBridge) { sg.el.attr('opacity', 0); continue }
