@@ -229,6 +229,22 @@ let dragMoved = false
 let dragSX = 0
 let dragSY = 0
 
+// ── single vs double click ────────────────────────────────────────────
+// A double-click fires two single-click selects before the dblclick event,
+// which popped the edit panel on every expand/collapse. So single-click
+// select is delayed; a dblclick cancels the pending select.
+let pendingSelectTimer = 0
+function scheduleSelect(person) {
+  cancelPendingSelect()
+  pendingSelectTimer = setTimeout(() => {
+    pendingSelectTimer = 0
+    emit('select-person', person)
+  }, 260)
+}
+function cancelPendingSelect() {
+  if (pendingSelectTimer) { clearTimeout(pendingSelectTimer); pendingSelectTimer = 0 }
+}
+
 function applyTransform(sp) {
   if (!sp.el) return
   const sc = Math.max(0.001, sp.s)
@@ -333,9 +349,12 @@ function updateLinks() {
       for (const k of spanKids) { mn = Math.min(mn, k.x); mx = Math.max(mx, k.x) }
       const barMidX = spanKids.length ? (mn + mx) / 2 : px
       // single married child: the trunk (at px) and the child's drop (at the
-      // child's card center) need a short bridge, otherwise they hang disjoint
+      // child's card center) need a short bridge, otherwise they hang disjoint.
+      // While a parent is dragged the bridge must NOT chase the parent —
+      // otherwise the bar stretches sideways into the long horizontal
+      // artifact. The dragged trunk already connects parent -> bar center.
       const bridgePts = sk.map(k => k.x)
-      if (sk.length === 1 && Math.abs(sk[0].x - px) > 0.5) bridgePts.push(px)
+      if (!parentDragged && sk.length === 1 && Math.abs(sk[0].x - px) > 0.5) bridgePts.push(px)
       // a dragged single child already connects via its straight drop —
       // the bridge would just chase it, so hide it while dragged
       const drawBridge = bridgePts.length > 1
@@ -566,8 +585,10 @@ function renderSpringy(nodes, links, NW, NH, hw, hh, genderColor) {
     .on('pointerdown', onNodePointerDown)
     .on('dblclick', (event, d) => {
       // double-click expands/collapses descendants (zoom-on-double-click is disabled)
+      // and must NOT open the edit panel: cancel the pending single-click select
       event.stopPropagation()
       event.preventDefault()
+      cancelPendingSelect()
       if (d.hasChildren) emit('toggle-collapse', d.collapseId)
     })
     .on('pointerenter', (event, d) => hoverScale(d.id, 1.07))
@@ -684,7 +705,7 @@ function onNodePointerUp(event) {
         if (s2 && !s2.dead) { s2.ts = 1; wakeTick() }
       }, 160)
     } else if (!(event.target.closest && event.target.closest('.collapse-btn'))) {
-      emit('select-person', d.person)
+      scheduleSelect(d.person)
     }
   }
   wakeTick()
@@ -1029,6 +1050,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   cancelAnimationFrame(smokeRAF)
   cancelAnimationFrame(tickRAF)
+  cancelPendingSelect()
   window.removeEventListener('click', closeCtx)
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('resize', onResize)
@@ -1154,12 +1176,14 @@ function render() {
     .style('cursor', 'pointer')
     .on('click', (event, d) => {
       event.stopPropagation()
-      emit('select-person', d.person)
+      scheduleSelect(d.person)
     })
     .on('dblclick', (event, d) => {
       // double-click expands/collapses descendants (zoom-on-double-click is disabled)
+      // and must NOT open the edit panel: cancel the pending single-click select
       event.stopPropagation()
       event.preventDefault()
+      cancelPendingSelect()
       if (d.hasChildren) emit('toggle-collapse', d.collapseId)
     })
     .on('contextmenu', (event, d) => {
