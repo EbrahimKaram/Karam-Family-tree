@@ -31,15 +31,27 @@
       </div>
 
       <div class="topbar-actions">
-        <button class="btn-ghost" @click="doUndo" :disabled="!canUndo" title="Undo last change">Undo</button>
-        <button class="btn-ghost" @click="doRedo" :disabled="!canRedo" title="Redo">Redo</button>
-        <button class="btn-primary" @click="onAddRootPerson">+ Add Person</button>
-        <button class="btn-ghost" @click="doReset">Reset Data</button>
+        <LoginButton />
+        <button class="btn-ghost" @click="doUndo" :disabled="!canEdit || !canUndo" title="Undo last change">Undo</button>
+        <button class="btn-ghost" @click="doRedo" :disabled="!canEdit || !canRedo" title="Redo">Redo</button>
+        <button class="btn-primary" @click="onAddRootPerson" :disabled="!canEdit">+ Add Person</button>
+        <button class="btn-ghost" @click="doReset" :disabled="!canEdit">Reset Data</button>
       </div>
     </header>
 
+    <div v-if="authError" class="auth-error" role="alert">{{ authError }}</div>
+
     <main class="app-main">
       <div class="grain" aria-hidden="true"></div>
+      <div v-if="!authReady" class="auth-gate">
+        <p>Loading…</p>
+      </div>
+      <div v-else-if="mode === 'remote' && !user" class="auth-gate">
+        <h2>Sign in to view the family tree</h2>
+        <p>This tree is private to family members.</p>
+        <LoginButton />
+      </div>
+      <template v-else>
       <FamilyTreeD3
         :data="treeData"
         :collapsed-ids="collapsedIds"
@@ -47,6 +59,7 @@
         :recenter-key="recenterKey"
         :focus-person-id="focusPersonId"
         :focus-key="focusKey"
+        :editable="canEdit"
         @select-person="onSelectPerson"
         @add-child="onAddChild"
         @add-spouse="onAddSpouse"
@@ -61,12 +74,14 @@
         :person="selectedPerson"
         :marriages="selectedMarriages"
         :people="people"
+        :editable="canEdit"
         @save="onSavePerson"
         @delete="onDeletePerson"
         @close="selectedPersonId = null"
         @add-marriage="onAddMarriageFromSidebar"
         @remove-marriage="onRemoveMarriage"
       />
+      </template>
     </main>
   </div>
 </template>
@@ -75,7 +90,21 @@
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import FamilyTreeD3 from './components/FamilyTreeD3.vue'
 import PersonSidebar from './components/PersonSidebar.vue'
-import { useFamilyTree } from './composables/useFamilyTree'
+import LoginButton from './auth/LoginButton.vue'
+import { useFamilyTree } from './family/useFamilyTree'
+import { useAuth } from './auth/useAuth'
+import { localRepository } from './family/localRepository'
+import { createSupabaseRepository } from './family/supabaseRepository'
+import { getSupabaseClient } from './lib/supabaseClient'
+
+const auth = useAuth()
+const { user, role, mode, authReady, authError } = auth
+
+// Backend + permission seams: Supabase when configured, localStorage
+// otherwise. canEdit is owned by useAuth (role-driven) and shared into
+// the tree composable, so viewer/editor flips propagate everywhere.
+const supabaseClient = getSupabaseClient()
+const repository = supabaseClient ? createSupabaseRepository(supabaseClient) : localRepository
 
 const {
   people,
@@ -103,14 +132,15 @@ const {
   getSpouseInMarriage,
   undo,
   redo
-} = useFamilyTree()
+} = useFamilyTree({ repository, canEdit: auth.canEdit })
 
 function showGuardError(fallback) {
   alert(lastError.value || fallback)
 }
 
-onMounted(() => {
-  loadData()
+onMounted(async () => {
+  await auth.init()
+  await loadData()
   window.addEventListener('click', closeSearch)
 })
 
@@ -463,6 +493,37 @@ function onAddRootPerson() {
   flex: 1;
   overflow: hidden;
   position: relative;
+}
+
+.auth-error {
+  background: rgba(251, 113, 133, 0.12);
+  border-bottom: 1px solid rgba(251, 113, 133, 0.4);
+  color: var(--rose);
+  font-size: 13px;
+  padding: 8px 20px;
+}
+
+.auth-gate {
+  margin: auto;
+  text-align: center;
+  color: var(--ink2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  z-index: 20;
+}
+
+.auth-gate h2 {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 20px;
+}
+
+.auth-gate p {
+  margin: 0;
+  font-size: 14px;
 }
 
 /* faint parchment grain over the tree — aged-paper soul */

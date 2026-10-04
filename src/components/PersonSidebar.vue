@@ -6,6 +6,8 @@
     </div>
 
     <div class="sidebar-body">
+      <p v-if="!editable" class="empty">Read-only — you have viewer access.</p>
+      <fieldset :disabled="!editable" class="fields">
       <section class="field-group">
         <h3>English Name</h3>
         <label><span>First Name</span><input v-model="form.first_name" /></label>
@@ -73,9 +75,10 @@
           <button class="btn-link" :disabled="!newSpouseId" @click="linkSpouse">Link</button>
         </div>
       </section>
+      </fieldset>
     </div>
 
-    <div class="sidebar-actions">
+    <div v-if="editable" class="sidebar-actions">
       <button class="btn-save" @click="save">Save</button>
       <button class="btn-delete" @click="del">Delete</button>
     </div>
@@ -88,7 +91,10 @@ import { ref, watch, computed } from 'vue'
 const props = defineProps({
   person: { type: Object, required: true },
   marriages: { type: Array, default: () => [] },
-  people: { type: Array, default: () => [] }
+  people: { type: Array, default: () => [] },
+  // Phase 3: false for viewer-role users. Fields disable via fieldset,
+  // actions hide entirely.
+  editable: { type: Boolean, default: true }
 })
 
 const emit = defineEmits(['close', 'save', 'delete', 'add-marriage', 'remove-marriage'])
@@ -213,6 +219,15 @@ function del() {
   flex: 1;
   overflow-y: auto;
   padding: 16px 18px;
+}
+.fields {
+  border: none;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.fields:disabled {
+  opacity: 0.75;
 }
 .field-group {
   margin-bottom: 20px;

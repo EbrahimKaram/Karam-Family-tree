@@ -15,7 +15,26 @@ npm install
 npm run dev      # dev server with hot reload
 npm run build    # production build into dist/
 npm run preview  # preview the production build
+npm test         # vitest suite (37 tests: guards, undo, layout, repos)
 ```
+
+## Backend: local or Supabase
+
+Without credentials the app runs **local-only** (browser localStorage, full
+access, "Local mode" badge). To share one live tree:
+
+```bash
+cp .env.example .env   # fill VITE_SUPABASE_URL + VITE_SUPABASE_ANON_KEY
+```
+
+then apply `supabase/migrations/0001_schema.sql` (`npx supabase db push` or
+the dashboard SQL editor) and grant yourself editor — see
+`supabase/README.md`. Google sign-in is then required to view; new users land
+as **viewers** (read-only) until an editor grants them the `editor` role in
+`user_roles`. Writes are enforced server-side by RLS; the UI's `canEdit`
+gates are UX only.
+
+## Data
 
 ## Deploy it (GitHub Pages)
 
@@ -39,11 +58,12 @@ The Vite config uses `base: './'` so the built app works under the
 ## Data
 
 - Seed data lives in `src/data/people.json` (`people` + `marriages` arrays).
-- At runtime the app loads from localStorage (`karam-family-tree` key), falling back
-  to the seed file. **Reset Data** in the top bar restores the seed.
-- `data/Baskinta Names.xlsx` is the raw family register; `data/convert_excel_to_json.py`
-  is a starting-point converter (its output schema does not yet match the app's —
-  adapt it before using).
+- At runtime the app loads from the active backend (Supabase when configured,
+  else localStorage `karam-family-tree` key), falling back to the seed file.
+  **Reset Data** in the top bar restores the seed. Undo/Redo covers all edits.
+- Raw Excel registers must stay out of git (see `.gitignore` — real national
+  IDs are PII). `data/convert_excel_to_json.py` is a starting-point converter
+  (its output schema does not yet match the app's — adapt it before using).
 
 ### Person fields
 
@@ -51,9 +71,21 @@ The Vite config uses `base: './'` so the built app works under the
 (`Male`/`Female`), `birthday`, `father_id`, `mother_id`, `religion`,
 `national_id`, `registration`, `notes`, `photo_url`.
 
+## Structure
+
+- `src/family/` — domain: `useFamilyTree` (state, guards, undo), `repository`
+  interface, `localRepository`, `supabaseRepository`, layout + avatar helpers.
+- `src/auth/` — Google sign-in, role resolution, `canEdit`.
+- `src/tree/` — rendering pieces: backdrop canvas, person card, palette,
+  context menu. (Spring physics + link math still live in `FamilyTreeD3.vue` —
+  next extraction.)
+- `src/config/`, `src/lib/` — env reads, Supabase client singleton.
+- `supabase/migrations/` — Postgres schema + RLS + Storage policies.
+
 ## Roadmap
 
-- **Phase 2:** Supabase backend (Postgres + Storage) so the whole family shares one
-  live tree instead of per-browser localStorage. `src/services/supabaseAdapter.js`
-  is the placeholder.
-- **Phase 3:** Google sign-in + `viewer`/`editor` roles per `plans/claude_plan.md`.
+- **Phase 2 (mostly done):** Supabase backend (Postgres + Storage) —
+  repository, schema/RLS, realtime sync, photo uploads. Remaining: run a real
+  import, multi-device conflict drill.
+- **Phase 3 (mostly done):** Google sign-in + `viewer`/`editor` roles.
+  Remaining: in-app role-grant UI (currently SQL-only).

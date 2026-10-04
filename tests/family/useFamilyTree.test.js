@@ -1,16 +1,20 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { useFamilyTree } from '../src/composables/useFamilyTree'
+import { useFamilyTree } from '../../src/family/useFamilyTree'
+import { localRepository } from '../../src/family/localRepository'
 
 const t = useFamilyTree()
 
-function resetToSeedState() {
+async function resetToSeedState() {
   localStorage.clear()
+  // restore the real local backend (other suites may inject fakes) and
+  // re-subscribe cleanly — loadData replaces the previous listener
+  useFamilyTree({ repository: localRepository })
   t.canEdit.value = true
-  t.loadData()
+  await t.loadData()
 }
 
-beforeEach(() => {
-  resetToSeedState()
+beforeEach(async () => {
+  await resetToSeedState()
 })
 
 describe('seed', () => {

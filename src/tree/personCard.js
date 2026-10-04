@@ -1,0 +1,127 @@
+import * as d3 from 'd3'
+import { avatarPlaceholder } from '../family/avatarPlaceholder'
+import { C } from './palette'
+
+/**
+ * Builds the person-card DOM for any selection of node groups (one or many).
+ * Shared by the static path, the springy path, and the shrink-out ghosts.
+ *
+ * Moved verbatim out of FamilyTreeD3.vue — closure inputs (defs, selection,
+ * callbacks) are now explicit params so the builder is importable/testable.
+ *
+ * @param {object} g d3 selection of `g.node` groups with datum {id, person, ...}
+ * @param {object} opts
+ * @param {object} opts.defs d3 selection of the svg <defs> (clip paths land here)
+ * @param {number} opts.NW node width, opts.NH node height
+ * @param {number} opts.hw half width, opts.hh half height
+ * @param {Function|string} opts.genderColor d3 fill accessor for the accent
+ * @param {string|null} opts.selectedPersonId id getting the amber ring
+ * @param {(collapseId: string) => void} opts.onToggleCollapse
+ */
+export function buildPersonCard(g, { NW, NH, hw, hh, genderColor, defs, selectedPersonId, onToggleCollapse }) {
+  // card bg
+  g.append('rect')
+    .attr('class', 'card')
+    .attr('x', -hw).attr('y', -hh)
+    .attr('width', NW).attr('height', NH)
+    .attr('rx', 12).attr('ry', 12)
+    .attr('fill', C.cardFill)
+    .attr('fill-opacity', 0.96)
+    .attr('stroke', d => d.id === selectedPersonId ? C.selected : C.cardStroke)
+    .attr('stroke-width', d => d.id === selectedPersonId ? 2.5 : 1.25)
+    .style('filter', 'url(#card-shadow)')
+
+  // gender accent bar across the top of the card
+  g.append('rect')
+    .attr('x', -hw + 12).attr('y', -hh)
+    .attr('width', NW - 24).attr('height', 3.5)
+    .attr('rx', 1.75)
+    .attr('fill', genderColor)
+    .attr('opacity', 0.9)
+
+  // photo circle bg
+  g.append('circle')
+    .attr('cx', 0).attr('cy', -hh + 32)
+    .attr('r', 21)
+    .attr('fill', '#131e35')
+    .attr('stroke', genderColor)
+    .attr('stroke-width', 1.5)
+    .attr('opacity', 0.95)
+
+  // photo image with clip
+  g.each(function (d) {
+    const gg = d3.select(this)
+    const photoY = -hh + 32
+    const clipId = 'clip-photo-' + d.id.replace(/[^a-zA-Z0-9]/g, '_')
+
+    defs.append('clipPath').attr('class', 'person-clip').attr('id', clipId)
+      .append('circle').attr('cx', 0).attr('cy', photoY).attr('r', 19)
+
+    gg.append('image')
+      .attr('x', -19).attr('y', photoY - 19)
+      .attr('width', 38).attr('height', 38)
+      .attr('href', d.person.photo_url || avatarPlaceholder(d.person.gender))
+      .attr('clip-path', 'url(#' + clipId + ')')
+      .attr('preserveAspectRatio', 'xMidYMid slice')
+  })
+
+  // English name
+  g.append('text')
+    .attr('y', -hh + 66)
+    .attr('text-anchor', 'middle')
+    .attr('font-size', '13px')
+    .attr('font-weight', '600')
+    .attr('fill', C.name)
+    .attr('font-family', 'Inter, sans-serif')
+    .text(d => {
+      const name = ((d.person.first_name || '') + ' ' + (d.person.last_name || '')).trim() || 'Unnamed'
+      return name.length > 18 ? name.slice(0, 17) + '…' : name
+    })
+
+  // Arabic name
+  g.append('text')
+    .attr('y', -hh + 84)
+    .attr('text-anchor', 'middle')
+    .attr('font-size', '12px')
+    .attr('fill', C.nameAr)
+    .attr('direction', 'rtl')
+    .text(d => {
+      const name = ((d.person.first_name_ar || '') + ' ' + (d.person.last_name_ar || '')).trim()
+      return name.length > 20 ? name.slice(0, 19) + '…' : name
+    })
+
+  // DOB
+  g.append('text')
+    .attr('y', -hh + 101)
+    .attr('text-anchor', 'middle')
+    .attr('font-size', '11px')
+    .attr('fill', C.dob)
+    .text(d => d.person.birthday || '')
+
+  // collapse indicator — only on primary (left) person so it appears centered in the couple gap
+  const collapseBtn = g.filter(d => d.hasChildren && d.isPrimary)
+
+  collapseBtn
+    .append('circle')
+    .attr('class', 'collapse-btn')
+    .attr('cx', d => d.collapseIndicatorOffsetX).attr('cy', hh + 4)
+    .attr('r', 9)
+    .attr('fill', d => d.isCollapsed ? C.selected : '#101a30')
+    .attr('stroke', d => d.isCollapsed ? C.selected : '#3b4f7d')
+    .attr('stroke-width', 1.25)
+    .style('cursor', 'pointer')
+    .on('click', (event, d) => {
+      event.stopPropagation()
+      onToggleCollapse(d.collapseId)
+    })
+
+  collapseBtn
+    .append('text')
+    .attr('x', d => d.collapseIndicatorOffsetX).attr('y', hh + 8)
+    .attr('text-anchor', 'middle')
+    .attr('font-size', '11px')
+    .attr('font-weight', '600')
+    .attr('fill', d => d.isCollapsed ? '#241503' : '#a8b6d8')
+    .attr('pointer-events', 'none')
+    .text(d => d.isCollapsed ? '+' : String.fromCharCode(8722))
+}

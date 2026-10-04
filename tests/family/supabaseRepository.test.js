@@ -1,0 +1,161 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { createSupabaseRepository } from '../../src/family/supabaseRepository'
+
+/** Minimal in-memory supabase-js stub: tables + storage + channels. */
+function fakeClient(seed = { people: [], marriages: [] }) {
+  const tables = {
+    people: seed.people.map(r => ({ ...r })),
+    marriages: seed.marriages.map(r => ({ ...r }))
+  }
+  const listeners = []
+  const queries = []
+
+  const from = (table) => ({
+    select: async () => ({ data: tables[table].map(r => ({ ...r })), error: null }),
+    upsert: async (rows) => {
+      queries.push({ table, op: 'upsert', rows })
+      for (const row of rows) {
+        const i = tables[table].findIndex(r => r.id === row.id)
+        if (i > -1) tables[table][i] = { ...row }
+        else tables[table].push({ ...row })
+      }
+      return { error: null }
+    },
+    delete: () => ({
+      in: async (col, ids) => {
+        queries.push({ table, op: 'delete', ids })
+        tables[table] = tables[table].filter(r => !ids.includes(r[col]))
+        return { error: null }
+      }
+    })
+  })
+
+  return {
+    tables,
+    queries,
+    from,
+    channel: () => ({
+      on: function () { return this },
+      subscribe: () => ({})
+    }),
+    removeChannel: vi.fn(),
+    emitRemote: async () => {
+      for (const cb of listeners) await cb()
+    },
+    _listeners: listeners,
+    storage: {
+      from: () => ({
+        upload: async () => ({ error: null }),
+        getPublicUrl: (path) => ({ data: { publicUrl: 'https://cdn.test/' + path } })
+      })
+    }
+  }
+}
+
+// Patch subscribe path: the repo wires channel().on().subscribe(); capture
+// reload callbacks by spying on channel creation instead.
+function fakeClientWithRealtime(seed) {
+  const c = fakeClient(seed)
+  const reloads = []
+  c.channel = () => {
+    const ch = {
+      on: function (_ev, _f, cb) { reloads.push(cb); return this },
+      subscribe: () => ({})
+    }
+    return ch
+  }
+  c.reloads = reloads
+  return c
+}
+
+const personRow = (id, extra = {}) => ({
+  id, national_id: '', first_name: id, last_name: '', first_name_ar: '',
+  last_name_ar: '', father_id: null, mother_id: null, gender: 'Male',
+  birthday: null, religion: '', registration: '', notes: '', photo_url: '',
+  ...extra
+})
+
+describe('supabaseRepository', () => {
+  it('loads and maps rows to app shape', async () => {
+    const client = fakeClient({
+      people: [personRow('p1', { birthday: '1940-03-15' })],
+      marriages: [{ id: 'm1', person_a_id: 'p1', person_b_id: 'p2', marriage_date: null, notes: '' }]
+    })
+    const repo = createSupabaseRepository(client)
+    const snap = await repo.load()
+    expect(snap.people[0].birthday).toBe('1940-03-15')
+    expect(snap.marriages[0].marriage_date).toBe('')
+  })
+
+  it('returns null when both tables are empty (caller seeds)', async () => {
+    const repo = createSupabaseRepository(fakeClient())
+    expect(await repo.load()).toBeNull()
+  })
+
+  it('upserts rows and deletes remote orphans on save', async () => {
+    vi.useFakeTimers()
+    try {
+      const client = fakeClient({
+        people: [personRow('gone')],
+        marriages: [{ id: 'm-gone', person_a_id: 'gone', person_b_id: 'p2', marriage_date: null, notes: '' }]
+      })
+      const repo = createSupabaseRepository(client)
+      const saving = repo.save({
+        people: [{ id: 'p1', first_name: 'A', gender: 'Male', birthday: '', father_id: null, mother_id: null, national_id: '', last_name: '', first_name_ar: '', last_name_ar: '', religion: '', registration: '', notes: '', photo_url: '' }],
+        marriages: []
+      })
+      await vi.runAllTimersAsync()
+      await saving
+      expect(client.tables.people.map(p => p.id)).toEqual(['p1'])
+      expect(client.tables.marriages).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('debounces rapid saves into one flush', async () => {
+    vi.useFakeTimers()
+    try {
+      const client = fakeClient()
+      const repo = createSupabaseRepository(client)
+      const snap = {
+        people: [{ id: 'p1', first_name: 'A', gender: 'Male', birthday: '', father_id: null, mother_id: null, national_id: '', last_name: '', first_name_ar: '', last_name_ar: '', religion: '', registration: '', notes: '', photo_url: '' }],
+        marriages: []
+      }
+      const s1 = repo.save(snap)
+      const s2 = repo.save(snap)
+      await vi.runAllTimersAsync()
+      await Promise.all([s1, s2])
+      const upserts = client.queries.filter(q => q.op === 'upsert' && q.table === 'people')
+      expect(upserts.length).toBe(1)
+      expect(client.tables.people.map(p => p.id)).toEqual(['p1'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('uploads photos to the bucket and returns a public URL', async () => {
+    const repo = createSupabaseRepository(fakeClient())
+    const url = await repo.uploadPhoto('p1', new File(['x'], 'me.png', { type: 'image/png' }))
+    expect(url).toBe('https://cdn.test/p1/avatar.png')
+    await expect(repo.uploadPhoto('p1', new File(['x'], 'a.txt', { type: 'text/plain' })))
+      .rejects.toThrow(/image/i)
+  })
+
+  it('requires a client', () => {
+    expect(() => createSupabaseRepository(null)).toThrow(/not configured/i)
+  })
+
+  it('forwards realtime changes to subscribers', async () => {
+    const client = fakeClientWithRealtime({ people: [personRow('p1')], marriages: [] })
+    const repo = createSupabaseRepository(client)
+    const seen = []
+    const stop = repo.subscribe((snap) => seen.push(snap))
+    expect(client.reloads.length).toBe(2) // people + marriages
+    for (const reload of client.reloads) await reload()
+    expect(seen.length).toBe(2)
+    expect(seen[0].people[0].id).toBe('p1')
+    stop()
+    expect(client.removeChannel).toHaveBeenCalled()
+  })
+})

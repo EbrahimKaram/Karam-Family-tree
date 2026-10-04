@@ -1,10 +1,8 @@
 import { ref, computed } from 'vue'
 import seedData from '../data/people.json'
+import { localRepository } from './localRepository'
+import './repository'
 
-const STORAGE_KEY = 'karam-family-tree'
-// Bump when the stored schema changes so old/incompatible payloads fall back
-// to seed instead of silently wiping user edits.
-const STORAGE_VERSION = 1
 const HISTORY_LIMIT = 50
 
 const people = ref([])
@@ -12,24 +10,25 @@ const marriages = ref([])
 const collapsedIds = ref(new Set())
 const selectedPersonId = ref(null)
 
-// ── Phase 3 hook: edit permission ─────────────────────────────────────
-// Local-only for now (single user => always editable). When Google sign-in
-// lands, wire this to the auth role: `canEdit.value = role === 'editor'`.
-// Every mutation below goes through requireEdit(), so viewers become
-// read-only in one place. Server-side RLS remains the real enforcement;
-// this flag is UX-only.
-const canEdit = ref(true)
+// ── injected seams ──────────────────────────────────────────────────────
+// repository: any FamilyRepository (localStorage default, Supabase when
+// configured, in-memory fake in tests). Switch once at startup via the
+// `repository` option; then call loadData().
+// canEdit: shared with useAuth — pass the auth ref so sign-in/role changes
+// propagate. Defaults to an always-true ref (local single-user mode).
+const defaultCanEdit = ref(true)
+let activeRepository = localRepository
+let activeCanEdit = defaultCanEdit
+
 // Last guard/gate rejection, for UI feedback (alert/toast) and tests.
 // Composable stays UI-agnostic: it never calls alert()/confirm() itself.
 const lastError = ref('')
 
-// ── Undo (local-only) ─────────────────────────────────────────────────
+// ── Undo ────────────────────────────────────────────────────────────────
 // Snapshot-based; covers people + marriages. collapsedIds/selection are
-// view state and intentionally excluded.
-// Phase 2 note: when Supabase becomes the source of truth, undo should
-// operate on the same snapshots and then sync (push snapshot or op-log
-// to the server). Keep mutations synchronous here so tests stay simple;
-// add the async sync as a separate layer, not inside undo().
+// view state and intentionally excluded. Every persist() pushes the whole
+// snapshot through the active repository, so undo/redo automatically sync
+// (remote included) — no separate op-log needed at this scale.
 const past = ref([])
 const future = ref([])
 
@@ -55,7 +54,7 @@ function restore(snap) {
   if (selectedPersonId.value && !people.value.some(p => p.id === selectedPersonId.value)) {
     selectedPersonId.value = null
   }
-  saveToStorage()
+  persist()
 }
 
 function undo() {
@@ -90,42 +89,68 @@ function nextMarriageId() {
 }
 
 function requireEdit(action = 'edit') {
-  if (canEdit.value) return true
+  if (activeCanEdit.value) return true
   lastError.value = `You don't have permission to ${action}. Ask an editor for access.`
   return false
 }
 
-function saveToStorage() {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      version: STORAGE_VERSION,
-      people: people.value,
-      marriages: marriages.value
-    }))
-  } catch {
-    // Quota/private-mode: keep in-memory state, surface for UI if needed.
-    lastError.value = 'Could not save to this browser (storage unavailable).'
+/** Fire-and-forget persist: mutations stay sync, storage errors surface. */
+function persist() {
+  const snap = snapshot()
+  activeRepository.save(snap).catch((e) => {
+    lastError.value = e && e.message ? e.message : 'Could not save.'
+  })
+}
+
+// ── realtime / multi-tab ────────────────────────────────────────────────
+// External snapshots replace local state (undoable, redo cleared). Echo
+// guard: identical payloads are ignored so our own save() never loops.
+let stopSync = null
+
+function applyRemote(snap) {
+  if (!snap || !Array.isArray(snap.people) || !Array.isArray(snap.marriages)) return
+  const same =
+    JSON.stringify(snap.people) === JSON.stringify(people.value) &&
+    JSON.stringify(snap.marriages) === JSON.stringify(marriages.value)
+  if (same) return
+  pushHistory()
+  future.value = []
+  people.value = JSON.parse(JSON.stringify(snap.people))
+  marriages.value = JSON.parse(JSON.stringify(snap.marriages))
+  if (selectedPersonId.value && !people.value.some(p => p.id === selectedPersonId.value)) {
+    selectedPersonId.value = null
   }
 }
 
-export function useFamilyTree() {
+function startSync() {
+  stopSync?.()
+  stopSync = activeRepository.subscribe(applyRemote)
+  return stopSync
+}
 
-  function loadData() {
-    const stored = localStorage.getItem(STORAGE_KEY)
+function stopSyncing() {
+  stopSync?.()
+  stopSync = null
+}
+
+export function useFamilyTree(deps = {}) {
+  if (deps.repository) {
+    activeRepository = deps.repository
+    stopSyncing()
+  }
+  if (deps.canEdit) activeCanEdit = deps.canEdit
+
+  async function loadData() {
+    stopSyncing()
+    let stored = null
+    try {
+      stored = await activeRepository.load()
+    } catch (e) {
+      lastError.value = e && e.message ? e.message : 'Could not load data.'
+    }
     if (stored) {
-      try {
-        const parsed = JSON.parse(stored)
-        if (parsed && parsed.version !== STORAGE_VERSION && parsed.version !== undefined) {
-          // Version mismatch: fall back to seed rather than squeeze old data
-          // into a new schema and corrupt it.
-          loadSeedData()
-        } else {
-          people.value = parsed.people || []
-          marriages.value = parsed.marriages || []
-        }
-      } catch {
-        loadSeedData()
-      }
+      people.value = stored.people || []
+      marriages.value = stored.marriages || []
     } else {
       loadSeedData()
     }
@@ -139,18 +164,18 @@ export function useFamilyTree() {
       const num = parseInt(String(id || '').replace(/\D/g, ''), 10)
       if (!isNaN(num) && num >= _nextId) _nextId = num + 1
     })
+    startSync()
   }
 
   function loadSeedData() {
     people.value = seedData.people.map(p => ({ ...p }))
     marriages.value = seedData.marriages.map(m => ({ ...m }))
-    saveToStorage()
+    persist()
   }
 
   function resetToSeed() {
     if (!requireEdit('reset the data')) return false
     pushHistory()
-    localStorage.removeItem(STORAGE_KEY)
     loadSeedDataWithoutHistory()
     return true
   }
@@ -159,7 +184,7 @@ export function useFamilyTree() {
   function loadSeedDataWithoutHistory() {
     people.value = seedData.people.map(p => ({ ...p }))
     marriages.value = seedData.marriages.map(m => ({ ...m }))
-    saveToStorage()
+    persist()
   }
 
   // ── CRUD ──
@@ -173,7 +198,7 @@ export function useFamilyTree() {
     }
     pushHistory()
     people.value[i] = { ...people.value[i], ...updated }
-    saveToStorage()
+    persist()
     return true
   }
 
@@ -198,7 +223,7 @@ export function useFamilyTree() {
       ...person
     }
     people.value.push(newPerson)
-    saveToStorage()
+    persist()
     return newPerson
   }
 
@@ -219,7 +244,7 @@ export function useFamilyTree() {
       if (p.mother_id === id) p.mother_id = null
     })
     if (selectedPersonId.value === id) selectedPersonId.value = null
-    saveToStorage()
+    persist()
     return true
   }
 
@@ -266,7 +291,7 @@ export function useFamilyTree() {
       ...marriage
     }
     marriages.value.push(newMarriage)
-    saveToStorage()
+    persist()
     return newMarriage
   }
 
@@ -280,7 +305,7 @@ export function useFamilyTree() {
     marriages.value = marriages.value.filter(m => m.id !== marriageId)
     // Children keep their father_id/mother_id; the tree layout falls back to
     // showing them under a single parent so nobody vanishes after a divorce.
-    saveToStorage()
+    persist()
     return true
   }
 
@@ -296,11 +321,13 @@ export function useFamilyTree() {
       mother_id: motherId || null
     })
     if (child) selectedPersonId.value = child.id
+    persist()
     return child
   }
 
   // addPerson() pushes history + checks edit; inner variant lets addChild /
-  // addSpouse / addParents push exactly one history entry per user action.
+  // addSpouse / addParents push exactly one history entry AND one persist
+  // per user action (callers persist after all writes are done).
   function addPersonInner(person) {
     const newPerson = {
       id: nextId(),
@@ -320,7 +347,6 @@ export function useFamilyTree() {
       ...person
     }
     people.value.push(newPerson)
-    saveToStorage()
     return newPerson
   }
 
@@ -351,7 +377,7 @@ export function useFamilyTree() {
       notes: ''
     }
     marriages.value.push(m)
-    saveToStorage()
+    persist()
 
     selectedPersonId.value = spouse.id
     return spouse
@@ -390,7 +416,7 @@ export function useFamilyTree() {
 
     person.father_id = father.id
     person.mother_id = mother.id
-    saveToStorage()
+    persist()
     selectedPersonId.value = father.id
     return { father, mother }
   }
@@ -433,7 +459,10 @@ export function useFamilyTree() {
     collapsedIds,
     selectedPersonId,
     treeData,
-    canEdit,
+    // NOTE: this is the injected ref (auth-driven when provided, local
+    // default otherwise). Inject via useFamilyTree({ canEdit }) on the FIRST
+    // call only — later calls reuse the already-active ref.
+    canEdit: activeCanEdit,
     lastError,
     canUndo,
     canRedo,
@@ -453,6 +482,8 @@ export function useFamilyTree() {
     getSpouseInMarriage,
     undo,
     redo,
-    clearHistory
+    clearHistory,
+    startSync,
+    stopSyncing
   }
 }

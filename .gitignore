@@ -1,6 +1,8 @@
 .DS_Store
 node_modules
 *.log
+.env
+.env.local
 explorations
 TODOs.md
 RELEASE_NOTE*.md

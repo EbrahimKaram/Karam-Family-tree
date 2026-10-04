@@ -12,6 +12,7 @@
   "license": "ISC",
   "description": "",
   "dependencies": {
+    "@supabase/supabase-js": "^2.117.2",
     "@vueuse/core": "^14.2.1",
     "d3": "^7.9.0",
     "vue": "^3.5.29"

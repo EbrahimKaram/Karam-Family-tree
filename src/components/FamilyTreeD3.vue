@@ -5,44 +5,18 @@
     <svg ref="svgRef"></svg>
     <div class="hint">Drag a card to play &middot; Click to select &middot; Right-click for actions &middot; Scroll to zoom</div>
 
-    <div
-      v-if="ctx.visible"
-      class="context-menu"
-      :style="{ top: ctx.y + 'px', left: ctx.x + 'px' }"
-      @click.stop
-    >
-      <button @click="ctxAction('addChild')">Add child</button>
-      <button @click="ctxAction('addSpouse')" v-if="!ctx.hasSpouse">Add spouse</button>
-      <button @click="ctxAction('addParents')" v-if="!ctx.hasParents">Add parents</button>
-      <button @click="ctxAction('toggleCollapse')" v-if="ctx.hasChildren">
-        {{ ctx.isCollapsed ? 'Expand' : 'Collapse' }}
-      </button>
-      <button class="danger" @click="ctxAction('removeMarriage')" v-if="ctx.canRemoveMarriage">Remove marriage</button>
-      <button class="danger" @click="ctxAction('delete')">Delete</button>
-    </div>
+    <TreeContextMenu :menu="ctx" @action="ctxAction" />
   </div>
 </template>
 
 <script setup>
 import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import * as d3 from 'd3'
-import { buildFamilyTree } from '../utils/buildFamilyTree'
-import { avatarPlaceholder } from '../utils/avatarPlaceholder'
-
-// Palette — matches the dark observatory theme in styles.css
-const C = {
-  cardFill: '#0d1628',
-  cardStroke: '#2b3a5e',
-  cardStrokeHover: '#5aa9ff',
-  selected: '#f5a524',
-  name: '#eef2ff',
-  nameAr: '#a8b6d8',
-  dob: '#5f7099',
-  male: '#5aa9ff',
-  female: '#ff7aa8',
-  link: '#46587f',
-  marriage: '#fb7185'
-}
+import { buildFamilyTree } from '../family/buildFamilyTree'
+import TreeContextMenu from '../tree/TreeContextMenu.vue'
+import { createBackdrop } from '../tree/backdrop'
+import { buildPersonCard } from '../tree/personCard'
+import { C } from '../tree/palette'
 
 const props = defineProps({
   data: { type: Object, required: true },
@@ -125,116 +99,21 @@ function ctxAction(action) {
 let svg, defs, zoomG, zoomBehavior
 let isFirstRender = true
 let lastNodes = []
+const backdrop = createBackdrop()
 
-// ── person card builder ─────────────────────────────────────────────
-// Builds the card DOM for any selection of node groups (one or many).
-// Shared by the static path, the springy path, and the shrink-out ghosts.
-function buildPersonCard(g, NW, NH, hw, hh, genderColor) {
-  // card bg
-  g.append('rect')
-    .attr('class', 'card')
-    .attr('x', -hw).attr('y', -hh)
-    .attr('width', NW).attr('height', NH)
-    .attr('rx', 12).attr('ry', 12)
-    .attr('fill', C.cardFill)
-    .attr('fill-opacity', 0.96)
-    .attr('stroke', d => d.id === props.selectedPersonId ? C.selected : C.cardStroke)
-    .attr('stroke-width', d => d.id === props.selectedPersonId ? 2.5 : 1.25)
-    .style('filter', 'url(#card-shadow)')
+function onResize() {
+  backdrop.resize()
+}
 
-  // gender accent bar across the top of the card
-  g.append('rect')
-    .attr('x', -hw + 12).attr('y', -hh)
-    .attr('width', NW - 24).attr('height', 3.5)
-    .attr('rx', 1.75)
-    .attr('fill', genderColor)
-    .attr('opacity', 0.9)
-
-  // photo circle bg
-  g.append('circle')
-    .attr('cx', 0).attr('cy', -hh + 32)
-    .attr('r', 21)
-    .attr('fill', '#131e35')
-    .attr('stroke', genderColor)
-    .attr('stroke-width', 1.5)
-    .attr('opacity', 0.95)
-
-  // photo image with clip
-  g.each(function (d) {
-    const gg = d3.select(this)
-    const photoY = -hh + 32
-    const clipId = 'clip-photo-' + d.id.replace(/[^a-zA-Z0-9]/g, '_')
-
-    defs.append('clipPath').attr('class', 'person-clip').attr('id', clipId)
-      .append('circle').attr('cx', 0).attr('cy', photoY).attr('r', 19)
-
-    gg.append('image')
-      .attr('x', -19).attr('y', photoY - 19)
-      .attr('width', 38).attr('height', 38)
-      .attr('href', d.person.photo_url || avatarPlaceholder(d.person.gender))
-      .attr('clip-path', 'url(#' + clipId + ')')
-      .attr('preserveAspectRatio', 'xMidYMid slice')
-  })
-
-  // English name
-  g.append('text')
-    .attr('y', -hh + 66)
-    .attr('text-anchor', 'middle')
-    .attr('font-size', '13px')
-    .attr('font-weight', '600')
-    .attr('fill', C.name)
-    .attr('font-family', 'Inter, sans-serif')
-    .text(d => {
-      const name = ((d.person.first_name || '') + ' ' + (d.person.last_name || '')).trim() || 'Unnamed'
-      return name.length > 18 ? name.slice(0, 17) + '…' : name
-    })
-
-  // Arabic name
-  g.append('text')
-    .attr('y', -hh + 84)
-    .attr('text-anchor', 'middle')
-    .attr('font-size', '12px')
-    .attr('fill', C.nameAr)
-    .attr('direction', 'rtl')
-    .text(d => {
-      const name = ((d.person.first_name_ar || '') + ' ' + (d.person.last_name_ar || '')).trim()
-      return name.length > 20 ? name.slice(0, 19) + '…' : name
-    })
-
-  // DOB
-  g.append('text')
-    .attr('y', -hh + 101)
-    .attr('text-anchor', 'middle')
-    .attr('font-size', '11px')
-    .attr('fill', C.dob)
-    .text(d => d.person.birthday || '')
-
-  // collapse indicator — only on primary (left) person so it appears centered in the couple gap
-  const collapseBtn = g.filter(d => d.hasChildren && d.isPrimary)
-
-  collapseBtn
-    .append('circle')
-    .attr('class', 'collapse-btn')
-    .attr('cx', d => d.collapseIndicatorOffsetX).attr('cy', hh + 4)
-    .attr('r', 9)
-    .attr('fill', d => d.isCollapsed ? C.selected : '#101a30')
-    .attr('stroke', d => d.isCollapsed ? C.selected : '#3b4f7d')
-    .attr('stroke-width', 1.25)
-    .style('cursor', 'pointer')
-    .on('click', (event, d) => {
-      event.stopPropagation()
-      emit('toggle-collapse', d.collapseId)
-    })
-
-  collapseBtn
-    .append('text')
-    .attr('x', d => d.collapseIndicatorOffsetX).attr('y', hh + 8)
-    .attr('text-anchor', 'middle')
-    .attr('font-size', '11px')
-    .attr('font-weight', '600')
-    .attr('fill', d => d.isCollapsed ? '#241503' : '#a8b6d8')
-    .attr('pointer-events', 'none')
-    .text(d => d.isCollapsed ? '+' : String.fromCharCode(8722))
+// Person cards live in tree/personCard.js — cardOpts() binds this render's
+// geometry + selection + callbacks to the shared builder.
+function cardOpts(NW, NH, hw, hh, genderColor) {
+  return {
+    NW, NH, hw, hh, genderColor,
+    defs,
+    selectedPersonId: props.selectedPersonId,
+    onToggleCollapse: (id) => emit('toggle-collapse', id)
+  }
 }
 
 // ── CodeFlower-style spring physics ─────────────────────────────────
@@ -627,7 +506,7 @@ function renderSpringy(nodes, links, NW, NH, hw, hh, genderColor) {
     .on('contextmenu', (event, d) => openCtx(event, d))
 
   groups.each(function (d) {
-    buildPersonCard(d3.select(this), NW, NH, hw, hh, genderColor)
+    buildPersonCard(d3.select(this), cardOpts(NW, NH, hw, hh, genderColor))
     const sp = springs.get(d.id)
     if (sp) { sp.el = this; applyTransform(sp) }
   })
@@ -638,7 +517,7 @@ function renderSpringy(nodes, links, NW, NH, hw, hh, genderColor) {
     // bind the datum: without it every d => ... accessor in the card
     // builder throws and leaves a stray empty rect behind
     const gg = ghostG.append('g').datum(sp.d).attr('class', 'node ghost')
-    buildPersonCard(gg, NW, NH, hw, hh, genderColor)
+    buildPersonCard(gg, cardOpts(NW, NH, hw, hh, genderColor))
     sp.el = gg.node()
     applyTransform(sp)
   }
@@ -743,262 +622,6 @@ function pulseFocus(id) {
   }
 }
 
-// ── ambient backdrop: serene Maronite atmosphere ─────────────────────
-// Warm dark air, soft light shafts, scattered incense, golden dust
-// motes, and a faint three-barred Maronite cross with trefoil buds
-// breathing at the center. Rendered on the background canvas behind
-// the tree so it always feels alive.
-let smokeRAF = 0
-let shafts = []
-let puffs = []
-let incense = []
-let dust = []
-let bgW = 0
-let bgH = 0
-
-const DUST_HUES = [[255, 212, 145], [255, 182, 105], [245, 205, 165]]
-const CROSS_BARS = [[0.18, 0.24], [0.31, 0.38], [0.44, 0.52]] // [yFrac, halfLenFrac]
-
-function newDust(w, h, anyY) {
-  return {
-    x: Math.random() * w,
-    y: anyY ? Math.random() * h : h * 0.25 + Math.random() * h * 0.75,
-    vy: 0.05 + Math.random() * 0.28,
-    drift: (Math.random() - 0.5) * 0.3,
-    swayFreq: 0.0004 + Math.random() * 0.001,
-    phase: Math.random() * Math.PI * 2,
-    s: 0.6 + Math.random() * 2.0,
-    life: 0,
-    max: 620 + Math.random() * 820,
-    flick: 0.003 + Math.random() * 0.01,
-    hue: DUST_HUES[(Math.random() * DUST_HUES.length) | 0],
-    big: Math.random() < 0.12
-  }
-}
-
-function seedBackdrop(w, h) {
-  shafts = []
-  const ns = Math.max(3, Math.round(w / 420))
-  for (let i = 0; i < ns; i++) {
-    shafts.push({
-      x: (w * (i + 0.7)) / (ns + 0.4) + (Math.random() - 0.5) * 60,
-      w: 70 + Math.random() * 70,
-      phase: Math.random() * Math.PI * 2,
-      alpha: 0.03 + Math.random() * 0.028
-    })
-  }
-  puffs = []
-  const np = Math.min(12, Math.max(8, Math.round(w / 160)))
-  for (let i = 0; i < np; i++) {
-    puffs.push({
-      bx: Math.random() * w,
-      y: Math.random() * h,
-      r: 110 + Math.random() * 160,
-      speed: 0.05 + Math.random() * 0.1,
-      swayAmp: 20 + Math.random() * 36,
-      swayFreq: 0.00006 + Math.random() * 0.00012,
-      phase: Math.random() * Math.PI * 2,
-      alpha: 0.018 + Math.random() * 0.028
-    })
-  }
-  incense = []
-  const ni = Math.min(28, Math.max(12, Math.round((w * h) / 20000)))
-  for (let i = 0; i < ni; i++) {
-    incense.push({
-      x: Math.random() * w,
-      y: Math.random() * h,
-      r: 18 + Math.random() * 34,
-      phase: Math.random() * Math.PI * 2,
-      flick: 0.0004 + Math.random() * 0.0009,
-      drift: (Math.random() - 0.5) * 0.14,
-      vy: -(0.03 + Math.random() * 0.1),
-      alpha: 0.035 + Math.random() * 0.05
-    })
-  }
-  dust = []
-  const nd = Math.min(150, Math.max(60, Math.round((w * h) / 12000)))
-  for (let i = 0; i < nd; i++) dust.push(newDust(w, h, true))
-}
-
-function seg(g, x1, y1, x2, y2) {
-  g.beginPath()
-  g.moveTo(x1, y1)
-  g.lineTo(x2, y2)
-  g.stroke()
-}
-
-function crossLines(g, cx, top, bot, R) {
-  seg(g, cx, top, cx, bot)
-  for (const [yf, hf] of CROSS_BARS) {
-    const y = top + (bot - top) * yf
-    const hl = R * hf
-    seg(g, cx - hl, y, cx + hl, y)
-  }
-}
-
-function trefoil(g, x, y, ang, br) {
-  for (const off of [0, 0.62, -0.62]) {
-    const a = ang + off
-    g.beginPath()
-    g.arc(x + Math.cos(a) * br * 0.85, y + Math.sin(a) * br * 0.85, br, 0, Math.PI * 2)
-    g.fill()
-  }
-}
-
-function paintMaroniteCross(g, t) {
-  const cx = bgW / 2
-  const cy = bgH * 0.40
-  const R = Math.min(bgW, bgH) * 0.30
-  const pulse = 0.72 + 0.28 * Math.sin(t * 0.0009)
-  const top = cy - R
-  const bot = cy + R
-  const ends = [
-    { x: cx, y: top, ang: -Math.PI / 2 },
-    { x: cx, y: bot, ang: Math.PI / 2 }
-  ]
-  for (const [yf, hf] of CROSS_BARS) {
-    const y = top + (bot - top) * yf
-    const hl = R * hf
-    ends.push({ x: cx - hl, y, ang: Math.PI }, { x: cx + hl, y, ang: 0 })
-  }
-  g.save()
-  g.lineCap = 'round'
-  g.strokeStyle = 'rgba(220,175,105,' + (0.05 * pulse).toFixed(3) + ')'
-  g.fillStyle = 'rgba(220,175,105,' + (0.05 * pulse).toFixed(3) + ')'
-  g.lineWidth = 17
-  crossLines(g, cx, top, bot, R)
-  for (const e of ends) trefoil(g, e.x, e.y, e.ang, 6)
-  g.strokeStyle = 'rgba(224,182,112,' + (0.17 * pulse).toFixed(3) + ')'
-  g.fillStyle = 'rgba(224,182,112,' + (0.17 * pulse).toFixed(3) + ')'
-  g.lineWidth = 5
-  crossLines(g, cx, top, bot, R)
-  for (const e of ends) trefoil(g, e.x, e.y, e.ang, 5.5)
-  g.restore()
-}
-
-function paintBackground(t) {
-  const canvas = starsRef.value
-  if (!canvas) return
-  const g = canvas.getContext('2d')
-  const dpr = Math.min(window.devicePixelRatio || 1, 2)
-  g.setTransform(dpr, 0, 0, dpr, 0, 0)
-  g.fillStyle = 'rgba(10,8,5,0.30)'
-  g.fillRect(0, 0, bgW, bgH)
-
-  // soft light shafts from above
-  for (const sh of shafts) {
-    const x = sh.x + Math.sin(t * 0.00008 + sh.phase) * 24
-    const grad = g.createLinearGradient(0, 0, 0, bgH * 0.85)
-    grad.addColorStop(0, 'rgba(255,226,172,' + sh.alpha.toFixed(3) + ')')
-    grad.addColorStop(1, 'rgba(255,226,172,0)')
-    g.fillStyle = grad
-    g.fillRect(x - sh.w / 2, 0, sh.w, bgH * 0.85)
-  }
-
-  // ambient haze
-  for (const p of puffs) {
-    p.y -= p.speed
-    if (p.y < -p.r) {
-      p.y = bgH + p.r
-      p.bx = Math.random() * bgW
-    }
-    const x = p.bx + Math.sin(t * p.swayFreq + p.phase) * p.swayAmp
-    const grad = g.createRadialGradient(x, p.y, 0, x, p.y, p.r)
-    grad.addColorStop(0, 'rgba(150,140,165,' + p.alpha.toFixed(3) + ')')
-    grad.addColorStop(1, 'rgba(150,140,165,0)')
-    g.fillStyle = grad
-    g.beginPath()
-    g.arc(x, p.y, p.r, 0, Math.PI * 2)
-    g.fill()
-  }
-
-  paintMaroniteCross(g, t)
-
-  // incense scattered across the field
-  for (const c of incense) {
-    c.y += c.vy
-    c.x += c.drift
-    if (c.y < -c.r) {
-      c.y = bgH + c.r
-      c.x = Math.random() * bgW
-    }
-    if (c.x < -c.r) c.x = bgW + c.r
-    if (c.x > bgW + c.r) c.x = -c.r
-    const a = c.alpha * (0.45 + 0.55 * Math.sin(t * c.flick + c.phase))
-    if (a <= 0.004) continue
-    const grad = g.createRadialGradient(c.x, c.y, 0, c.x, c.y, c.r)
-    grad.addColorStop(0, 'rgba(208,190,165,' + a.toFixed(3) + ')')
-    grad.addColorStop(1, 'rgba(208,190,165,0)')
-    g.fillStyle = grad
-    g.beginPath()
-    g.arc(c.x, c.y, c.r, 0, Math.PI * 2)
-    g.fill()
-  }
-
-  // golden dust motes drifting in the light
-  for (let i = 0; i < dust.length; i++) {
-    const e = dust[i]
-    e.life++
-    e.y -= e.vy
-    e.x += e.drift + Math.sin(t * e.swayFreq + e.phase) * 0.5
-    if (e.life > e.max || e.y < -16) {
-      dust[i] = newDust(bgW, bgH, false)
-      continue
-    }
-    const fadeIn = Math.min(1, e.life / 70)
-    const fadeOut = Math.min(1, (e.max - e.life) / 180)
-    const tw = 0.3 + 0.7 * Math.abs(Math.sin(t * e.flick + e.phase * 2))
-    const a = fadeIn * fadeOut * tw
-    if (a <= 0.02) continue
-    const h = e.hue
-    if (e.big) {
-      const br = e.s * 6
-      const grad = g.createRadialGradient(e.x, e.y, 0, e.x, e.y, br)
-      grad.addColorStop(0, 'rgba(' + h[0] + ',' + h[1] + ',' + h[2] + ',' + (0.16 * a).toFixed(3) + ')')
-      grad.addColorStop(1, 'rgba(' + h[0] + ',' + h[1] + ',' + h[2] + ',0)')
-      g.fillStyle = grad
-      g.beginPath()
-      g.arc(e.x, e.y, br, 0, Math.PI * 2)
-      g.fill()
-    } else {
-      const r = e.s * 2.8
-      const grad = g.createRadialGradient(e.x, e.y, 0, e.x, e.y, r)
-      grad.addColorStop(0, 'rgba(' + h[0] + ',' + h[1] + ',' + h[2] + ',' + (0.9 * a).toFixed(3) + ')')
-      grad.addColorStop(0.5, 'rgba(' + h[0] + ',' + h[1] + ',' + h[2] + ',' + (0.26 * a).toFixed(3) + ')')
-      grad.addColorStop(1, 'rgba(' + h[0] + ',' + h[1] + ',' + h[2] + ',0)')
-      g.fillStyle = grad
-      g.beginPath()
-      g.arc(e.x, e.y, r, 0, Math.PI * 2)
-      g.fill()
-    }
-  }
-
-  smokeRAF = requestAnimationFrame(paintBackground)
-}
-
-function initBackground() {
-  const canvas = starsRef.value
-  const box = containerRef.value
-  if (!canvas || !box) return
-  cancelAnimationFrame(smokeRAF)
-  const dpr = Math.min(window.devicePixelRatio || 1, 2)
-  bgW = box.clientWidth
-  bgH = box.clientHeight
-  if (!bgW || !bgH) return
-  canvas.width = Math.floor(bgW * dpr)
-  canvas.height = Math.floor(bgH * dpr)
-  seedBackdrop(bgW, bgH)
-  const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  paintBackground(0)
-  if (reduceMotion) {
-    cancelAnimationFrame(smokeRAF)
-  }
-}
-
-function onResize() {
-  initBackground()
-}
-
 // ── camera ──────────────────────────────────────────────────────────
 function centerTree() {
   if (!zoomG || !svgRef.value) return
@@ -1056,12 +679,12 @@ onMounted(() => {
   window.addEventListener('click', closeCtx)
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('resize', onResize)
-  initBackground()
+  backdrop.mount(starsRef.value)
   render()
 })
 
 onBeforeUnmount(() => {
-  cancelAnimationFrame(smokeRAF)
+  backdrop.destroy()
   cancelAnimationFrame(tickRAF)
   cancelPendingSelect()
   window.removeEventListener('click', closeCtx)
@@ -1201,7 +824,7 @@ function render() {
     })
     .on('contextmenu', (event, d) => openCtx(event, d))
 
-  buildPersonCard(groups, NW, NH, hw, hh, genderColor)
+  buildPersonCard(groups, cardOpts(NW, NH, hw, hh, genderColor))
 
   } // end static render path (springy path returns via renderSpringy above)
 
@@ -1273,34 +896,7 @@ function render() {
   pointer-events: none;
   z-index: 5;
 }
-.context-menu {
-  position: absolute;
-  background: rgba(10, 17, 32, 0.97);
-  backdrop-filter: blur(12px);
-  border: 1px solid var(--line);
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6);
-  border-radius: 10px;
-  display: flex;
-  flex-direction: column;
-  z-index: 100;
-  min-width: 150px;
-  overflow: hidden;
-  padding: 5px;
-}
-.context-menu button {
-  background: none;
-  border: none;
-  padding: 9px 12px;
-  text-align: left;
-  cursor: pointer;
-  font-size: 13px;
-  font-family: inherit;
-  color: var(--ink);
-  border-radius: 6px;
-}
-.context-menu button:hover { background: rgba(90, 169, 255, 0.12); }
-.context-menu button.danger { color: var(--rose); }
-.context-menu button.danger:hover { background: rgba(251, 113, 133, 0.12); }
+/* context menu lives in tree/TreeContextMenu.vue */
 </style>
 
 <style>

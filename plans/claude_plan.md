@@ -122,50 +122,62 @@ Actions: Save, Delete person
 
 ## Phases
 
-### Phase 1 — Visualization (current focus)
+### Phase 1 — Visualization (done)
 - [x] People data exists in `src/data/people.json`
-- [ ] Rebuild `buildFamilyTree.js` to produce couple-aware hierarchy
-- [ ] Rewrite `FamilyTreeD3.vue` with couple-node layout
-- [ ] Node card: photo circle, name, DOB
-- [ ] Edit sidebar wired to tree state
-- [ ] LocalStorage persistence
+- [x] Rebuild `buildFamilyTree.js` to produce couple-aware hierarchy
+- [x] Rewrite `FamilyTreeD3.vue` with couple-node layout
+- [x] Node card: photo circle, name, DOB
+- [x] Edit sidebar wired to tree state
+- [x] LocalStorage persistence
 
-### Phase 2 — Supabase Backend
-- [ ] Create Supabase project + schema (people, marriages tables)
-- [ ] `supabaseAdapter.js` — full CRUD (fetch, insert, update, delete)
-- [ ] Photo upload to Supabase Storage
-- [ ] Replace localStorage with Supabase as source of truth
+### Phase 2 — Supabase Backend (implemented, needs a live project to verify)
+- [x] Create Supabase project + schema (people, marriages tables) — see `supabase/migrations/0001_schema.sql`
+- [x] `supabaseRepository.js` — full CRUD (fetch, upsert, delete-orphans) + realtime
+- [x] Photo upload to Supabase Storage
+- [x] Replace localStorage with Supabase as source of truth (when configured; localStorage remains the offline fallback)
 
-### Phase 3 — Auth
-- [ ] Enable Google OAuth in Supabase dashboard
-- [ ] Add login/logout flow in Vue (`useSupabaseAuth`)
-- [ ] Guard edit actions behind auth check
-- [ ] Apply RLS policies on tables
+### Phase 3 — Auth (implemented, needs a live project to verify)
+- [x] Enable Google OAuth in Supabase dashboard (manual step — see `supabase/README.md`)
+- [x] Add login/logout flow in Vue (`useAuth`)
+- [x] Guard edit actions behind auth check (`canEdit` + RLS)
+- [x] Apply RLS policies on tables
+- [ ] In-app role-grant UI (currently SQL-only)
 
 ---
 
-## File Structure (target)
+## File Structure (as built)
 ```
 src/
   main.js
-  App.vue
+  App.vue                    ← shell: auth gate, toolbar, tree + sidebar
   styles.css
+  config/env.js              ← VITE_SUPABASE_* reads, isSupabaseConfigured()
+  lib/supabaseClient.js      ← lazy singleton (null when unconfigured)
+  auth/
+    useAuth.js               ← session, role, canEdit, Google sign-in/out
+    LoginButton.vue
+  family/
+    useFamilyTree.js         ← state, guards, undo; takes { repository, canEdit }
+    repository.js            ← FamilyRepository interface (load/save/subscribe/uploadPhoto)
+    localRepository.js       ← localStorage backend + multi-tab sync
+    supabaseRepository.js    ← Postgres + Storage + realtime backend
+    buildFamilyTree.js       ← data → D3-ready hierarchy (pure)
+    avatarPlaceholder.js
+  tree/
+    FamilyTreeD3.vue         ← props in, events out (springs + links still inside)
+    backdrop.js              ← ambient canvas (createBackdrop factory)
+    personCard.js            ← node card builder
+    palette.js               ← shared theme colors
+    TreeContextMenu.vue      ← right-click menu (presentational)
   components/
-    FamilyTreeD3.vue       ← D3 tree with couple layout
-    PersonSidebar.vue      ← edit/detail panel
-    NodeCard.vue           ← individual node rendering
-    LoginButton.vue        ← Google sign-in (Phase 3)
-  composables/
-    useFamilyTree.js       ← tree state & operations
-    useSupabase.js         ← Supabase client + CRUD
-    useAuth.js             ← auth session (Phase 3)
-  utils/
-    buildFamilyTree.js     ← data → D3-ready hierarchy
-    avatarPlaceholder.js   ← SVG default avatar
+    PersonSidebar.vue        ← edit/detail panel (:editable for viewers)
   data/
-    people.json            ← seed data (replaced by Supabase in Phase 2)
-  services/
-    supabaseAdapter.js     ← model ↔ DB mapping
+    people.json              ← anonymized seed
+supabase/
+  migrations/0001_schema.sql ← people, marriages, user_roles + RLS + Storage
+tests/
+  family/ (useFamilyTree, buildFamilyTree, repositories, injection)
+  auth/ (useAuth local mode)
 ```
 
 ---

@@ -1,0 +1,84 @@
+import { describe, it, expect, beforeEach } from 'vitest'
+import { useFamilyTree } from '../../src/family/useFamilyTree'
+import { localRepository } from '../../src/family/localRepository'
+
+/** In-memory FamilyRepository fake. */
+function memoryRepository(initial = null) {
+  let stored = initial ? JSON.parse(JSON.stringify(initial)) : null
+  const subs = new Set()
+  const repo = {
+    saves: 0,
+    async load() {
+      return stored ? JSON.parse(JSON.stringify(stored)) : null
+    },
+    async save(snap) {
+      stored = JSON.parse(JSON.stringify(snap))
+      repo.saves++
+    },
+    subscribe(cb) {
+      subs.add(cb)
+      return () => subs.delete(cb)
+    },
+    emit(snap) {
+      subs.forEach((cb) => cb(JSON.parse(JSON.stringify(snap))))
+    },
+    async uploadPhoto() {
+      return 'https://cdn.test/avatar.png'
+    }
+  }
+  return repo
+}
+
+const t = useFamilyTree()
+
+beforeEach(async () => {
+  localStorage.clear()
+  useFamilyTree({ repository: localRepository })
+  t.canEdit.value = true
+  await t.loadData()
+})
+
+describe('repository injection', () => {
+  it('loads the stored snapshot instead of seed when the repo has data', async () => {
+    const repo = memoryRepository({
+      people: [{ id: 'solo', first_name: 'Solo', gender: 'Male' }],
+      marriages: []
+    })
+    useFamilyTree({ repository: repo })
+    await t.loadData()
+    expect(t.people.value.map(p => p.id)).toEqual(['solo'])
+  })
+
+  it('persists mutations through the injected repository', async () => {
+    const repo = memoryRepository()
+    useFamilyTree({ repository: repo })
+    await t.loadData() // seeds (repo empty) + saves seed through the fake
+    const before = repo.saves
+    t.addPerson({ first_name: 'Persisted' })
+    expect(repo.saves).toBe(before + 1)
+    const stored = await repo.load()
+    expect(stored.people.some(p => p.first_name === 'Persisted')).toBe(true)
+  })
+
+  it('applies external snapshots (undoable) and ignores echoes', async () => {
+    const repo = memoryRepository()
+    useFamilyTree({ repository: repo })
+    await t.loadData()
+    expect(t.canUndo.value).toBe(false)
+
+    // echo of our own state: ignored, no history entry
+    repo.emit({ people: t.people.value, marriages: t.marriages.value })
+    expect(t.canUndo.value).toBe(false)
+
+    // genuinely new remote state: applied + undoable
+    const remote = {
+      people: [...t.people.value, { id: 'remote-1', first_name: 'Remote', gender: 'Female' }],
+      marriages: t.marriages.value
+    }
+    repo.emit(remote)
+    expect(t.people.value.some(p => p.id === 'remote-1')).toBe(true)
+    expect(t.canUndo.value).toBe(true)
+    t.undo()
+    expect(t.people.value.some(p => p.id === 'remote-1')).toBe(false)
+  })
+})

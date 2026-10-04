@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildFamilyTree } from '../src/utils/buildFamilyTree'
+import { buildFamilyTree } from '../../src/family/buildFamilyTree'
 
 const person = (id, extra = {}) => ({
   id,
