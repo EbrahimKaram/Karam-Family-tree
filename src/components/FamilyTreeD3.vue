@@ -221,6 +221,9 @@ function easeBlend(v, target) {
 function updateLinks() {
   const hw = linkHW
   const hh = linkHH
+  // live half-sizes: links ride the cards' current (animated) scale so
+  // edges never sink inside a grown card mid-bloom
+  const sc = sp => Math.max(0.001, sp.s || 1)
   const dragged = dragD ? dragD.id : null
   for (const draw of linkDraws) {
     const L = draw.L
@@ -237,14 +240,14 @@ function updateLinks() {
       sg.str = easeBlend(sg.str, (dragged && (L.a === dragged || L.b === dragged)) ? 1 : 0)
       const t = sg.str
       sg.el
-        .attr('x1', lerp(l.x + hw, l.x, t)).attr('y1', lerp(y, l.y, t))
-        .attr('x2', lerp(r.x - hw, r.x, t)).attr('y2', lerp(y, r.y, t))
+        .attr('x1', lerp(l.x + hw * sc(l), l.x, t)).attr('y1', lerp(y, l.y, t))
+        .attr('x2', lerp(r.x - hw * sc(r), r.x, t)).attr('y2', lerp(y, r.y, t))
     } else {
       const p = springs.get(L.p)
       if (!p || !p.el) continue
       const s = L.s ? springs.get(L.s) : null
       const px = (s && s.el) ? (p.x + s.x) / 2 : p.x
-      const py = p.y + hh
+      const py = p.y + hh * sc(p)
       const kids = []
       for (const k of L.kids) {
         const ks = springs.get(k)
@@ -257,7 +260,7 @@ function updateLinks() {
       const spanKids = (dragged ? kids.filter(k => k.id !== dragged) : kids)
       const sk = spanKids.length ? spanKids : kids
       let top = Infinity
-      for (const k of sk) top = Math.min(top, k.y - hh)
+      for (const k of sk) top = Math.min(top, k.y - hh * sc(k))
       // in-law connectors run in their own lane (below the main bar) so the
       // two never sit on top of each other and read as one overlapped line
       const midY = py + (top - py) / 2 + (L.laneDy || 0)
@@ -293,15 +296,15 @@ function updateLinks() {
           if (!p2 || !p2.el) continue
           const s2 = L2.s ? springs.get(L2.s) : null
           const px2 = (s2 && s2.el) ? (p2.x + s2.x) / 2 : p2.x
-          const py2 = p2.y + hh
+          const py2 = p2.y + hh * sc(p2)
           const kids2 = []
           for (const k of L2.kids) { const ks = springs.get(k); if (ks && ks.el) kids2.push(ks) }
           if (!kids2.length) continue
           let top2 = Infinity
-          for (const k of kids2) top2 = Math.min(top2, k.y - hh)
+          for (const k of kids2) top2 = Math.min(top2, k.y - hh * sc(k))
           const barY2 = py2 + (top2 - py2) / 2 + (L2.laneDy || 0)
           for (const k2 of kids2) {
-            if (k2.x > jx1 && k2.x < jx2 && midY > barY2 && midY < k2.y - hh) jset.add(k2.x)
+            if (k2.x > jx1 && k2.x < jx2 && midY > barY2 && midY < k2.y - hh * sc(k2)) jset.add(k2.x)
           }
           if (px2 > jx1 && px2 < jx2 && midY > py2 && midY < barY2) jset.add(px2)
         }
@@ -358,7 +361,7 @@ function updateLinks() {
           const t = sg.str
           // straight: card center -> trunk top; elbow: vertical drop off the bar
           sg.el.attr('x1', k.x).attr('y1', lerp(midY, k.y, t))
-            .attr('x2', lerp(k.x, px, t)).attr('y2', lerp(k.y - hh, py, t))
+            .attr('x2', lerp(k.x, px, t)).attr('y2', lerp(k.y - hh * sc(k), py, t))
         }
       }
     }
@@ -444,24 +447,39 @@ function buildLiveLinks(nodes, links, hw, hh) {
     marriedTo.set(L.a, L.b)
     marriedTo.set(L.b, L.a)
   }
-  // family connectors: re-derive the layout's geometry but id-referenced,
-  // so every segment tracks the springs instead of frozen coordinates
+  // family connectors: id-referenced (pId/sId/kidIds ship straight from
+  // the layout, so scaled couple separations can't break the mapping),
+  // with a coordinate fallback for any legacy link shape
   const centerToId = new Map(nodes.map(n => [(n.x + ',' + n.y), n.id]))
   for (const link of links) {
     if (link.type !== 'family') continue
-    const cy = link.parentY - hh
-    let p = centerToId.get(link.parentX + ',' + cy)
-    // married unit: parentX is the couple midpoint, so fall back to the
-    // primary card center (NODE_W/2 + COUPLE_GAP/2 to its left)
-    if (!p) p = centerToId.get((link.parentX - hw - 25) + ',' + cy)
-    if (!p) continue
-    const kids = []
-    for (const c of link.children) {
-      const id = centerToId.get(c.x + ',' + (c.y + hh))
-      if (id) kids.push(id)
+    let p = (link.pId && nodeIds.has(link.pId)) ? link.pId : null
+    if (!p) {
+      const cy = link.parentY - hh
+      p = centerToId.get(link.parentX + ',' + cy)
+      // married unit: parentX is the couple midpoint, so fall back to the
+      // primary card center (NODE_W/2 + COUPLE_GAP/2 to its left)
+      if (!p) p = centerToId.get((link.parentX - hw - 25) + ',' + cy)
+      if (!p) continue
+    }
+    let kids = []
+    if (Array.isArray(link.kidIds) && link.kidIds.length) {
+      kids = link.kidIds.filter(id => nodeIds.has(id))
+    } else {
+      for (const c of link.children) {
+        const id = centerToId.get(c.x + ',' + (c.y + hh))
+        if (id) kids.push(id)
+        else {
+          // scaled child: top edge sits at childY - hh*s, so retry across scales
+          for (const n of nodes) {
+            const s = n.collapseScale || 1
+            if (Math.abs(n.x - c.x) < 0.01 && Math.abs((n.y - hh * s) - c.y) < 0.01) { kids.push(n.id); break }
+          }
+        }
+      }
     }
     if (!kids.length) continue
-    const s = marriedTo.get(p) || null
+    const s = (link.sId && nodeIds.has(link.sId)) ? link.sId : (marriedTo.get(p) || null)
     // in-law connectors run in their own lane (below the main family bar)
     // so they never overlap the primary parents' bar, and hop over any
     // unrelated line they cross instead of touching it
