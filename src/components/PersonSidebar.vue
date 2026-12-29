@@ -1,17 +1,24 @@
 <template>
-  <aside class="sidebar" @click.stop>
+  <aside
+    ref="sidebarRef"
+    class="sidebar"
+    tabindex="-1"
+    aria-labelledby="person-editor-title"
+    @click.stop
+    @keydown.esc.stop.prevent="requestClose"
+  >
     <div class="sidebar-header">
-      <h2>{{ isNew ? 'New Person' : 'Edit Person' }}</h2>
-      <button class="close-btn" @click="$emit('close')">&times;</button>
+      <h2 id="person-editor-title">{{ isNew ? 'New Person' : 'Edit Person' }}</h2>
+      <button ref="closeRef" class="close-btn" type="button" aria-label="Close person editor" @click="requestClose">&times;</button>
     </div>
 
     <div class="sidebar-body">
       <p v-if="!editable" class="empty">Read-only — you have viewer access.</p>
-      <fieldset :disabled="!editable" class="fields">
+      <fieldset :disabled="!editable || saving" class="fields">
       <section class="field-group">
         <h3>English Name</h3>
-        <label><span>First Name</span><input v-model="form.first_name" /></label>
-        <label><span>Last Name</span><input v-model="form.last_name" /></label>
+        <label><span>First Name</span><input v-model="form.first_name" autocomplete="given-name" /></label>
+        <label><span>Last Name</span><input v-model="form.last_name" autocomplete="family-name" /></label>
       </section>
 
       <section class="field-group">
@@ -44,6 +51,24 @@
       <section class="field-group">
         <h3>Photo</h3>
         <label><span>Photo URL</span><input v-model="form.photo_url" placeholder="https://..." /></label>
+        <template v-if="!isNew">
+          <label>
+            <span>Upload image</span>
+            <input
+              ref="photoInput"
+              class="photo-file-input"
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              @change="selectPhoto"
+            />
+          </label>
+          <div v-if="photoFile" class="photo-selection">
+            <span>{{ photoFile.name }}</span>
+            <button type="button" @click="clearPhotoSelection">Clear</button>
+          </div>
+          <p class="photo-hint">JPEG, PNG, WebP, or GIF; maximum 5 MB. Uploads replace the URL above when saved.</p>
+        </template>
+        <p v-else class="empty">Save this person before uploading a photo.</p>
       </section>
 
       <section class="field-group">
@@ -53,62 +78,85 @@
 
       <section class="field-group">
         <h3>Marriages</h3>
-        <ul v-if="marriageList.length" class="marriage-list">
-          <li v-for="m in marriageList" :key="m.marriage.id">
-            <div class="m-text">
-              <span class="spouse-name">{{ m.spouseName }}</span>
-              <span v-if="m.marriage.marriage_date" class="marriage-date">{{ m.marriage.marriage_date }}</span>
-            </div>
-            <button type="button" class="mini-danger" @click="removeMarriage(m.marriage)">Remove</button>
-          </li>
-        </ul>
-        <p v-else class="empty">No marriages recorded.</p>
-        <p v-if="hasSpouse" class="empty">Only one spouse per person is supported — remove the current marriage to link a different spouse. Children stay linked.</p>
-        <div v-else class="link-spouse-row">
-          <select v-model="newSpouseId" class="spouse-select">
-            <option value="">— Link existing person as spouse —</option>
-            <option v-for="p in linkableSpouses" :key="p.id" :value="p.id">
-              {{ p.first_name }} {{ p.last_name }}
-              <template v-if="p.first_name_ar || p.last_name_ar"> · {{ p.first_name_ar }} {{ p.last_name_ar }}</template>
-            </option>
-          </select>
-          <button class="btn-link" :disabled="!newSpouseId" @click="linkSpouse">Link</button>
-        </div>
+        <p v-if="isNew" class="empty">Save this person before linking a spouse.</p>
+        <template v-else>
+          <ul v-if="marriageList.length" class="marriage-list">
+            <li v-for="m in marriageList" :key="m.marriage.id">
+              <div class="m-text">
+                <span class="spouse-name">{{ m.spouseName }}</span>
+                <span v-if="m.marriage.marriage_date" class="marriage-date">{{ m.marriage.marriage_date }}</span>
+              </div>
+              <button type="button" class="mini-danger" @click="removeMarriage(m.marriage)">Remove</button>
+            </li>
+          </ul>
+          <p v-else class="empty">No marriages recorded.</p>
+          <p v-if="hasSpouse" class="empty">Only one spouse per person is supported — remove the current marriage to link a different spouse. Children stay linked.</p>
+          <div v-else class="link-spouse-row">
+            <select v-model="newSpouseId" class="spouse-select">
+              <option value="">— Link existing person as spouse —</option>
+              <option v-for="p in linkableSpouses" :key="p.id" :value="p.id">
+                {{ p.first_name }} {{ p.last_name }}
+                <template v-if="p.first_name_ar || p.last_name_ar"> · {{ p.first_name_ar }} {{ p.last_name_ar }}</template>
+              </option>
+            </select>
+            <button class="btn-link" :disabled="!newSpouseId" @click="linkSpouse">Link</button>
+          </div>
+        </template>
       </section>
       </fieldset>
+      <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
     </div>
 
     <div v-if="editable" class="sidebar-actions">
-      <button class="btn-save" @click="save">Save</button>
-      <button class="btn-delete" @click="del">Delete</button>
+      <button class="btn-cancel" type="button" :disabled="saving" @click="requestClose">Cancel</button>
+      <button class="btn-save" type="button" :disabled="saving" @click="save">
+        {{ saving ? 'Saving…' : 'Save' }}
+      </button>
+      <button v-if="!isNew" class="btn-delete" type="button" :disabled="saving" @click="del">Delete</button>
     </div>
   </aside>
 </template>
 
 <script setup>
-import { ref, watch, computed } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { normalizePerson, validatePerson } from '../family/personForm'
 
 const props = defineProps({
   person: { type: Object, required: true },
   marriages: { type: Array, default: () => [] },
   people: { type: Array, default: () => [] },
+  isNew: { type: Boolean, default: false },
+  autofocus: { type: Boolean, default: false },
+  saving: { type: Boolean, default: false },
   // Phase 3: false for viewer-role users. Fields disable via fieldset,
   // actions hide entirely.
   editable: { type: Boolean, default: true }
 })
 
-const emit = defineEmits(['close', 'save', 'delete', 'add-marriage', 'remove-marriage'])
+const emit = defineEmits(['close', 'save', 'delete', 'add-marriage', 'remove-marriage', 'dirty-change'])
 
 const form = ref({})
+const formError = ref('')
+const initialSnapshot = ref('')
+const sidebarRef = ref(null)
+const closeRef = ref(null)
+const photoInput = ref(null)
+const photoFile = ref(null)
 
 function loadForm() {
   form.value = { ...props.person }
+  formError.value = ''
+  initialSnapshot.value = JSON.stringify(form.value)
+  clearPhotoSelection()
 }
 
 loadForm()
 watch(() => props.person, loadForm)
 
-const isNew = computed(() => !props.person || props.person.first_name === 'New')
+const isDirty = computed(() =>
+  JSON.stringify(form.value) !== initialSnapshot.value || Boolean(photoFile.value)
+)
+watch(isDirty, dirty => emit('dirty-change', dirty), { immediate: true })
 
 const hasSpouse = computed(() => props.marriages.length > 0)
 
@@ -144,22 +192,53 @@ function linkSpouse() {
 }
 
 function removeMarriage(marriage) {
-  const entry = marriageList.value.find(x => x.marriage.id === marriage.id)
-  const name = entry ? entry.spouseName : 'this person'
-  if (confirm(`Remove the marriage to ${name}? The children will stay linked to their parents.`)) {
-    emit('remove-marriage', marriage.id)
+  emit('remove-marriage', marriage.id)
+}
+
+function selectPhoto(event) {
+  const file = event.target.files?.[0] || null
+  if (!file) return
+  if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
+    clearPhotoSelection()
+    formError.value = 'Choose a JPEG, PNG, WebP, or GIF image.'
+    return
   }
+  if (file.size > 5 * 1024 * 1024) {
+    clearPhotoSelection()
+    formError.value = 'Image is too large (max 5 MB).'
+    return
+  }
+  formError.value = ''
+  photoFile.value = file
+}
+
+function clearPhotoSelection() {
+  photoFile.value = null
+  if (photoInput.value) photoInput.value.value = ''
 }
 
 function save() {
-  emit('save', { ...form.value })
+  const normalized = normalizePerson(form.value)
+  formError.value = validatePerson(normalized)
+  if (formError.value) {
+    sidebarRef.value?.querySelector('input:not(:disabled)')?.focus()
+    return
+  }
+  emit('save', normalized, photoFile.value)
 }
 
 function del() {
-  if (confirm('Delete ' + form.value.first_name + ' ' + form.value.last_name + '?')) {
-    emit('delete', props.person.id)
-  }
+  emit('delete', props.person.id)
 }
+
+function requestClose() {
+  if (props.saving) return
+  emit('close', isDirty.value)
+}
+
+onMounted(() => {
+  if (props.autofocus) nextTick(() => closeRef.value?.focus())
+})
 </script>
 
 <style scoped>
@@ -214,6 +293,13 @@ function del() {
 .close-btn:hover {
   color: var(--ink);
   background: rgba(90, 169, 255, 0.1);
+}
+.close-btn:focus-visible,
+.btn-cancel:focus-visible,
+.btn-save:focus-visible,
+.btn-delete:focus-visible {
+  outline: 3px solid rgba(90, 169, 255, 0.55);
+  outline-offset: 2px;
 }
 .sidebar-body {
   flex: 1;
@@ -280,6 +366,47 @@ function del() {
   background: var(--bg1);
 }
 .field-group textarea { resize: vertical; }
+.photo-file-input {
+  padding: 7px;
+  cursor: pointer;
+}
+.photo-file-input::file-selector-button {
+  margin-right: 9px;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  font-family: inherit;
+  cursor: pointer;
+}
+.photo-selection {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: -2px;
+  font-size: 12px;
+  color: var(--ink2);
+}
+.photo-selection span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.photo-selection button {
+  border: 0;
+  background: transparent;
+  color: var(--amber);
+  font-family: inherit;
+  cursor: pointer;
+}
+.photo-hint {
+  margin: 7px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
 .marriage-list {
   list-style: none;
   padding: 0;
@@ -398,9 +525,25 @@ function del() {
   transition: transform 0.12s ease, box-shadow 0.12s ease;
 }
 .btn-save:hover {
-  transform: translateY(-1px);
   box-shadow: 0 4px 20px rgba(245, 165, 36, 0.45);
 }
+.btn-save:disabled,
+.btn-cancel:disabled,
+.btn-delete:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+.btn-cancel {
+  padding: 10px 13px;
+  background: transparent;
+  color: var(--ink2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.btn-cancel:hover { background: var(--card); color: var(--ink); }
 .btn-delete {
   padding: 10px 15px;
   background: transparent;
@@ -413,4 +556,39 @@ function del() {
   transition: background 0.15s ease;
 }
 .btn-delete:hover { background: rgba(251, 113, 133, 0.1); }
+.form-error {
+  margin: 0 0 12px;
+  padding: 9px 11px;
+  color: #fecdd3;
+  background: rgba(190, 64, 85, 0.16);
+  border: 1px solid rgba(251, 113, 133, 0.35);
+  border-radius: 8px;
+  font-size: 13px;
+}
+@media (max-width: 600px) {
+  .sidebar {
+    width: 100%;
+    max-width: none;
+    border-left: 0;
+    box-shadow: none;
+  }
+  .sidebar-header {
+    padding: 14px 16px;
+  }
+  .sidebar-body {
+    padding: 16px;
+  }
+  .field-group input,
+  .field-group select,
+  .field-group textarea {
+    min-height: 42px;
+    font-size: 16px;
+  }
+  .sidebar-actions {
+    padding: 12px 16px max(12px, env(safe-area-inset-bottom));
+  }
+  .sidebar-actions button {
+    min-height: 42px;
+  }
+}
 </style>

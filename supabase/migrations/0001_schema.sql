@@ -111,9 +111,18 @@ create policy roles_write on user_roles
 -- <image href=...>), writes restricted to editors. RLS on storage.objects
 -- must be enabled (it is by default on hosted Supabase).
 
-insert into storage.buckets (id, name, public)
-values ('person-photos', 'person-photos', true)
-on conflict (id) do nothing;
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'person-photos',
+  'person-photos',
+  true,
+  5242880,
+  array['image/jpeg', 'image/png', 'image/webp', 'image/gif']
+)
+on conflict (id) do update set
+  public = excluded.public,
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
 
 drop policy if exists photos_read on storage.objects;
 create policy photos_read on storage.objects

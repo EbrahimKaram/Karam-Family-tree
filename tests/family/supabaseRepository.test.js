@@ -142,6 +142,14 @@ describe('supabaseRepository', () => {
       .rejects.toThrow(/image/i)
   })
 
+  it('rejects unsupported or oversized photos before uploading', async () => {
+    const repo = createSupabaseRepository(fakeClient())
+    await expect(repo.uploadPhoto('p1', new File(['x'], 'me.svg', { type: 'image/svg+xml' })))
+      .rejects.toThrow(/JPEG|PNG|WebP|GIF/i)
+    const oversized = new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'me.png', { type: 'image/png' })
+    await expect(repo.uploadPhoto('p1', oversized)).rejects.toThrow(/5 MB/i)
+  })
+
   it('requires a client', () => {
     expect(() => createSupabaseRepository(null)).toThrow(/not configured/i)
   })

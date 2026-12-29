@@ -2,10 +2,23 @@
   <div class="tree-container" ref="containerRef">
     <canvas ref="starsRef" class="stars" aria-hidden="true"></canvas>
     <div class="calligraphy-bg" aria-hidden="true">كرم</div>
-    <svg ref="svgRef"></svg>
-    <div class="hint">Drag a card to play &middot; Click to select &middot; Right-click for actions &middot; Scroll to zoom</div>
+    <svg ref="svgRef" role="group" aria-label="Interactive Karam family tree" aria-describedby="tree-instructions"></svg>
+    <div v-if="!data.people?.length" class="empty-tree">
+      <strong>No family members yet</strong>
+      <span>Use Add Person to start your tree.</span>
+    </div>
+    <div id="tree-instructions" class="hint">
+      <span class="desktop-hint">Drag a card to play &middot; Click to select &middot; Use &hellip; for actions &middot; Scroll to zoom</span>
+      <span class="mobile-hint">Tap a person to edit &middot; Pinch or use controls to zoom</span>
+    </div>
 
-    <TreeContextMenu :menu="ctx" @action="ctxAction" />
+    <div class="tree-controls" role="group" aria-label="Tree view controls">
+      <button type="button" aria-label="Zoom in" title="Zoom in" @click="zoomBy(1.25)">+</button>
+      <button type="button" aria-label="Zoom out" title="Zoom out" @click="zoomBy(0.8)">&minus;</button>
+      <button type="button" aria-label="Fit family tree to screen" title="Fit tree to screen" @click="centerTree">Fit</button>
+    </div>
+
+    <TreeContextMenu :menu="ctx" @action="ctxAction" @close="closeCtx(true)" />
   </div>
 </template>
 
@@ -46,10 +59,14 @@ const svgRef = ref(null)
 const starsRef = ref(null)
 
 const ctx = ref({ visible: false, x: 0, y: 0, personId: null, collapseId: null, hasChildren: false, isCollapsed: false, canRemoveMarriage: false, singleMarriageId: null, hasParents: false, hasSpouse: false })
+let ctxTrigger = null
 
-function closeCtx() { ctx.value.visible = false }
+function closeCtx(restoreFocus = false) {
+  ctx.value.visible = false
+  if (restoreFocus === true && ctxTrigger?.isConnected) ctxTrigger.focus()
+}
 
-function onKeyDown(e) { if (e.key === 'Escape') closeCtx() }
+function onKeyDown(e) { if (e.key === 'Escape') closeCtx(true) }
 
 // Single place that builds the right-click menu state, so the springy and
 // static render paths can't drift apart. Guard flags (hasSpouse/hasParents)
@@ -59,14 +76,18 @@ function openCtx(event, d) {
   event.stopPropagation()
   if (!props.editable) return
   const rect = containerRef.value.getBoundingClientRect()
+  const targetRect = event.currentTarget?.getBoundingClientRect?.()
+  ctxTrigger = event.currentTarget
+  const clientX = event.clientX || (targetRect ? targetRect.left + targetRect.width / 2 : rect.left)
+  const clientY = event.clientY || (targetRect ? targetRect.top + targetRect.height : rect.top)
   const personMarriages = (props.data.marriages || []).filter(
     m => m.person_a_id === d.id || m.person_b_id === d.id
   )
   const person = (props.data.people || []).find(p => p.id === d.id)
   ctx.value = {
     visible: true,
-    x: event.clientX - rect.left + 4,
-    y: event.clientY - rect.top + 4,
+    x: Math.max(8, Math.min(clientX - rect.left + 4, rect.width - 180)),
+    y: Math.max(8, Math.min(clientY - rect.top + 4, rect.height - 260)),
     personId: d.id,
     collapseId: d.collapseId,
     hasChildren: d.hasChildren,
@@ -86,14 +107,10 @@ function ctxAction(action) {
   else if (action === 'addSpouse') emit('add-spouse', id)
   else if (action === 'addParents') emit('add-parents', id)
   else if (action === 'toggleCollapse') emit('toggle-collapse', ctx.value.collapseId || id)
-  else if (action === 'removeMarriage') {
-    if (ctx.value.singleMarriageId && confirm('Remove this marriage? The children will stay linked to their parents.')) {
-      emit('remove-marriage', ctx.value.singleMarriageId)
-    }
+  else if (action === 'removeMarriage' && ctx.value.singleMarriageId) {
+    emit('remove-marriage', ctx.value.singleMarriageId)
   }
-  else if (action === 'delete') {
-    if (confirm('Delete this person?')) emit('delete-person', id)
-  }
+  else if (action === 'delete') emit('delete-person', id)
 }
 
 let svg, defs, zoomG, zoomBehavior
@@ -103,6 +120,8 @@ const backdrop = createBackdrop()
 
 function onResize() {
   backdrop.resize()
+  clearTimeout(resizeTimer)
+  resizeTimer = setTimeout(centerTree, 140)
 }
 
 // Person cards live in tree/personCard.js — cardOpts() binds this render's
@@ -112,7 +131,9 @@ function cardOpts(NW, NH, hw, hh, genderColor) {
     NW, NH, hw, hh, genderColor,
     defs,
     selectedPersonId: props.selectedPersonId,
-    onToggleCollapse: (id) => emit('toggle-collapse', id)
+    onToggleCollapse: (id) => emit('toggle-collapse', id),
+    onOpenMenu: openCtx,
+    editable: props.editable
   }
 }
 
@@ -138,21 +159,37 @@ let dragD = null
 let dragMoved = false
 let dragSX = 0
 let dragSY = 0
+let suppressClickForId = null
+let resizeTimer = 0
 
 // ── single vs double click ────────────────────────────────────────────
 // A double-click fires two single-click selects before the dblclick event,
 // which popped the edit panel on every expand/collapse. So single-click
 // select is delayed; a dblclick cancels the pending select.
 let pendingSelectTimer = 0
-function scheduleSelect(person) {
+function scheduleSelect(person, source = 'pointer') {
   cancelPendingSelect()
   pendingSelectTimer = setTimeout(() => {
     pendingSelectTimer = 0
-    emit('select-person', person)
+    emit('select-person', person, source)
   }, 260)
 }
 function cancelPendingSelect() {
   if (pendingSelectTimer) { clearTimeout(pendingSelectTimer); pendingSelectTimer = 0 }
+}
+
+function onNodeKeyDown(event, d) {
+  if (event.target !== event.currentTarget) return
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('select-person', d.person, 'keyboard')
+  } else if ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu') {
+    openCtx(event, d)
+  } else if ((event.key === 'c' || event.key === 'C') && d.hasChildren) {
+    event.preventDefault()
+    emit('toggle-collapse', d.collapseId)
+  }
 }
 
 // CodeFlower-style collapse growth: persistent per-card base scale derived
@@ -533,11 +570,16 @@ function renderSpringy(nodes, links, NW, NH, hw, hh, genderColor) {
     .enter()
     .append('g')
     .attr('class', d => 'node' + (d.id === props.selectedPersonId ? ' selected' : ''))
+    .attr('role', 'button')
+    .attr('tabindex', 0)
+    .attr('aria-label', d => 'Select ' + personLabel(d.person) + '. Press Enter to edit and C to expand or collapse descendants.')
+    .attr('aria-pressed', d => d.id === props.selectedPersonId ? 'true' : 'false')
     .style('cursor', 'grab')
     .on('pointerdown', onNodePointerDown)
+    .on('keydown', onNodeKeyDown)
+    .on('focus', (event, d) => hoverScale(d.id, 1.07))
+    .on('blur', (event, d) => hoverScale(d.id, 1))
     .on('dblclick', (event, d) => {
-      // double-click expands/collapses descendants (zoom-on-double-click is disabled)
-      // and must NOT open the edit panel: cancel the pending single-click select
       event.stopPropagation()
       event.preventDefault()
       cancelPendingSelect()
@@ -545,6 +587,7 @@ function renderSpringy(nodes, links, NW, NH, hw, hh, genderColor) {
     })
     .on('pointerenter', (event, d) => hoverScale(d.id, 1.07))
     .on('pointerleave', (event, d) => hoverScale(d.id, 1))
+    .on('click', onNodeClick)
     .on('contextmenu', (event, d) => openCtx(event, d))
 
   groups.each(function (d) {
@@ -566,6 +609,16 @@ function renderSpringy(nodes, links, NW, NH, hw, hh, genderColor) {
 
   updateLinks()
   wakeTick()
+}
+
+function onNodeClick(event, d) {
+  event.stopPropagation()
+  if (suppressClickForId === d.id) {
+    suppressClickForId = null
+    return
+  }
+  if (event.target.closest?.('.collapse-btn, .card-menu-btn')) return
+  scheduleSelect(d.person, 'pointer')
 }
 
 function onNodePointerDown(event, d) {
@@ -640,8 +693,10 @@ function onNodePointerUp(event) {
         const s2 = springs.get(d.id)
         if (s2 && !s2.dead) { s2.mult = 1; s2.ts = s2.baseS || 1; wakeTick() }
       }, 160)
-    } else if (!(event.target.closest && event.target.closest('.collapse-btn'))) {
-      scheduleSelect(d.person)
+      suppressClickForId = d.id
+      setTimeout(() => {
+        if (suppressClickForId === d.id) suppressClickForId = null
+      }, 300)
     }
   }
   wakeTick()
@@ -682,6 +737,13 @@ function centerTree() {
   })
 }
 
+function zoomBy(factor) {
+  if (!svg || !zoomBehavior) return
+  svg.transition()
+    .duration(180)
+    .call(zoomBehavior.scaleBy, factor)
+}
+
 function focusPerson(id) {
   if (!svg || !zoomBehavior || !svgRef.value || !id) return
   const n = lastNodes.find(n => n.id === id)
@@ -716,7 +778,14 @@ onMounted(() => {
   defs = svg.append('defs')
   addShadowFilter(defs)
   zoomG = svg.append('g')
-  zoomBehavior = d3.zoom().scaleExtent([0.1, 4]).on('zoom', e => zoomG.attr('transform', e.transform))
+  zoomBehavior = d3.zoom()
+    .extent(() => {
+      const width = svgRef.value?.clientWidth || 1
+      const height = svgRef.value?.clientHeight || 1
+      return [[0, 0], [width, height]]
+    })
+    .scaleExtent([0.1, 4])
+    .on('zoom', e => zoomG.attr('transform', e.transform))
   svg.call(zoomBehavior)
   // double-click is expand/collapse on a node, not zoom
   svg.on('dblclick.zoom', null)
@@ -732,6 +801,7 @@ onBeforeUnmount(() => {
   backdrop.destroy()
   cancelAnimationFrame(tickRAF)
   cancelPendingSelect()
+  clearTimeout(resizeTimer)
   window.removeEventListener('click', closeCtx)
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('resize', onResize)
@@ -853,18 +923,18 @@ function render() {
     .enter()
     .append('g')
     .attr('class', d => 'node' + (d.id === props.selectedPersonId ? ' selected' : ''))
+    .attr('role', 'button')
+    .attr('tabindex', 0)
+    .attr('aria-label', d => 'Select ' + personLabel(d.person) + '. Press Enter to edit and C to expand or collapse descendants.')
+    .attr('aria-pressed', d => d.id === props.selectedPersonId ? 'true' : 'false')
     .attr('transform', d => {
       const b = baseScaleFor(d)
       return 'translate(' + d.x + ',' + d.y + ')' + (b !== 1 ? ' scale(' + b.toFixed(3) + ')' : '')
     })
     .style('cursor', 'pointer')
-    .on('click', (event, d) => {
-      event.stopPropagation()
-      scheduleSelect(d.person)
-    })
+    .on('keydown', onNodeKeyDown)
+    .on('click', onNodeClick)
     .on('dblclick', (event, d) => {
-      // double-click expands/collapses descendants (zoom-on-double-click is disabled)
-      // and must NOT open the edit panel: cancel the pending single-click select
       event.stopPropagation()
       event.preventDefault()
       cancelPendingSelect()
@@ -881,6 +951,12 @@ function render() {
     isFirstRender = false
     centerTree()
   }
+}
+
+function personLabel(person) {
+  const english = ((person.first_name || '') + ' ' + (person.last_name || '')).trim()
+  const arabic = ((person.first_name_ar || '') + ' ' + (person.last_name_ar || '')).trim()
+  return english || arabic || 'Unnamed person'
 }
 </script>
 
@@ -944,6 +1020,79 @@ function render() {
   pointer-events: none;
   z-index: 5;
 }
+.mobile-hint {
+  display: none;
+}
+.tree-controls {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  display: flex;
+  gap: 6px;
+  z-index: 8;
+  padding: 5px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: rgba(10, 17, 32, 0.88);
+  backdrop-filter: blur(10px);
+}
+.tree-controls button {
+  min-width: 38px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--ink);
+  background: rgba(13, 22, 40, 0.9);
+  font: 600 15px var(--font-ui);
+  cursor: pointer;
+}
+.tree-controls button:hover {
+  background: #16233b;
+  border-color: #3b4f7d;
+}
+.tree-controls button:focus-visible {
+  outline: 3px solid rgba(90, 169, 255, 0.55);
+  outline-offset: 2px;
+}
+.empty-tree {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  z-index: 3;
+  color: var(--ink2);
+  pointer-events: none;
+}
+.empty-tree strong {
+  color: var(--ink);
+  font: 600 18px var(--font-display);
+}
+@media (max-width: 600px) {
+  .hint {
+    top: 8px;
+    left: 8px;
+    max-width: calc(100% - 16px);
+    font-size: 11px;
+  }
+  .desktop-hint {
+    display: none;
+  }
+  .mobile-hint {
+    display: inline;
+  }
+  .tree-controls {
+    right: 10px;
+    bottom: max(10px, env(safe-area-inset-bottom));
+  }
+  .tree-controls button {
+    min-width: 44px;
+    height: 42px;
+  }
+}
 /* context menu lives in tree/TreeContextMenu.vue */
 </style>
 
@@ -955,6 +1104,13 @@ function render() {
 .nodes-layer .node:hover .card {
   stroke: #5aa9ff;
 }
+.nodes-layer .node:focus {
+  outline: none;
+}
+.nodes-layer .node:focus > .card {
+  stroke: #8fc6ff;
+  stroke-width: 3;
+}
 .nodes-layer .node.selected {
   filter: drop-shadow(0 0 14px rgba(245, 165, 36, 0.45));
 }
@@ -965,5 +1121,20 @@ function render() {
 .ghosts-layer .node text {
   user-select: none;
   pointer-events: none;
+}
+.nodes-layer .card-menu-btn {
+  cursor: pointer;
+}
+.nodes-layer .card-menu-btn:focus {
+  outline: none;
+}
+.nodes-layer .card-menu-btn:focus circle {
+  stroke: #8fc6ff;
+  stroke-width: 3;
+}
+.nodes-layer .collapse-btn:focus {
+  outline: none;
+  stroke: #8fc6ff;
+  stroke-width: 3;
 }
 </style>
