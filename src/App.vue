@@ -75,6 +75,11 @@
         <p>This tree is private to family members.</p>
         <LoginButton />
       </div>
+      <div v-else-if="mode === 'remote' && !canView" class="auth-gate">
+        <h2>Access not available</h2>
+        <p>This Google account's name does not end in Karam. Contact an editor if you should have access.</p>
+        <LoginButton />
+      </div>
       <template v-else>
       <FamilyTreeD3
         :data="treeData"
@@ -150,7 +155,7 @@ import { getSupabaseClient } from './lib/supabaseClient'
 import { createPersonDraft, personDisplayName } from './family/personForm'
 
 const auth = useAuth()
-const { user, role, mode, authReady, authError } = auth
+const { user, role, mode, authReady, authError, canView } = auth
 
 // Backend + permission seams: Supabase when configured, localStorage
 // otherwise. canEdit is owned by useAuth (role-driven) and shared into
@@ -192,7 +197,7 @@ function showGuardError(fallback) {
 
 onMounted(async () => {
   await auth.init()
-  await loadData()
+  if (canView.value) await loadData()
   window.addEventListener('click', closeSearch)
 })
 

@@ -104,15 +104,6 @@ export function createBackdrop() {
     }
   }
 
-  function trefoil(g, x, y, ang, br) {
-    for (const off of [0, 0.62, -0.62]) {
-      const a = ang + off
-      g.beginPath()
-      g.arc(x + Math.cos(a) * br * 0.85, y + Math.sin(a) * br * 0.85, br, 0, Math.PI * 2)
-      g.fill()
-    }
-  }
-
   function paintMaroniteCross(g, t) {
     const cx = bgW / 2
     const cy = bgH * 0.40
@@ -120,27 +111,14 @@ export function createBackdrop() {
     const pulse = 0.72 + 0.28 * Math.sin(t * 0.0009)
     const top = cy - R
     const bot = cy + R
-    const ends = [
-      { x: cx, y: top, ang: -Math.PI / 2 },
-      { x: cx, y: bot, ang: Math.PI / 2 }
-    ]
-    for (const [yf, hf] of CROSS_BARS) {
-      const y = top + (bot - top) * yf
-      const hl = R * hf
-      ends.push({ x: cx - hl, y, ang: Math.PI }, { x: cx + hl, y, ang: 0 })
-    }
     g.save()
     g.lineCap = 'round'
     g.strokeStyle = 'rgba(220,175,105,' + (0.05 * pulse).toFixed(3) + ')'
-    g.fillStyle = 'rgba(220,175,105,' + (0.05 * pulse).toFixed(3) + ')'
-    g.lineWidth = 17
+    g.lineWidth = 14
     crossLines(g, cx, top, bot, R)
-    for (const e of ends) trefoil(g, e.x, e.y, e.ang, 6)
-    g.strokeStyle = 'rgba(224,182,112,' + (0.17 * pulse).toFixed(3) + ')'
-    g.fillStyle = 'rgba(224,182,112,' + (0.17 * pulse).toFixed(3) + ')'
-    g.lineWidth = 5
+    g.strokeStyle = 'rgba(224,182,112,' + (0.15 * pulse).toFixed(3) + ')'
+    g.lineWidth = 3
     crossLines(g, cx, top, bot, R)
-    for (const e of ends) trefoil(g, e.x, e.y, e.ang, 5.5)
     g.restore()
   }
 

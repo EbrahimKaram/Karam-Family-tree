@@ -7,9 +7,9 @@ import { getSupabaseClient } from '../lib/supabaseClient'
  *
  * Modes:
  * - 'local'  — no Supabase credentials. Single user, full access, banner shown.
- * - 'remote' — Supabase session required to view (per plan). New users with
- *   no user_roles row default to 'viewer' (read-only) until an editor grants
- *   them a role. RLS enforces this server-side; canEdit is UX-only.
+ * - 'remote' — Supabase session plus a viewer/editor role required to access
+ *   the tree. A database trigger grants Karam Google users viewer access.
+ *   RLS enforces this server-side; canEdit is UX-only.
  */
 const user = ref(null)
 const role = ref(null) // 'viewer' | 'editor' | null (null = unknown/signed out)
@@ -19,6 +19,9 @@ const mode = ref(isSupabaseConfigured() ? 'remote' : 'local')
 
 const canEdit = computed(() =>
   mode.value === 'local' ? true : role.value === 'editor'
+)
+const canView = computed(() =>
+  mode.value === 'local' || role.value === 'viewer' || role.value === 'editor'
 )
 const isSignedIn = computed(() => mode.value === 'local' || !!user.value)
 
@@ -34,11 +37,11 @@ async function refreshRole() {
     .eq('user_id', user.value.id)
     .maybeSingle()
   if (error) {
-    authError.value = 'Could not load your access role. You are read-only for now.'
-    role.value = 'viewer'
+    authError.value = 'Could not load your access role. Please try signing in again.'
+    role.value = null
     return
   }
-  role.value = data ? data.role : 'viewer'
+  role.value = data?.role || null
 }
 
 async function init() {
@@ -49,6 +52,9 @@ async function init() {
     return
   }
   const client = getSupabaseClient()
+  // A failed OAuth redirect only reports its reason here; getSession() drops it.
+  const { error: redirectError } = await client.auth.initialize()
+  if (redirectError) authError.value = `Sign-in failed: ${redirectError.message}`
   const { data } = await client.auth.getSession()
   user.value = data.session?.user || null
   await refreshRole()
@@ -87,6 +93,7 @@ export function useAuth() {
     authReady,
     authError,
     canEdit,
+    canView,
     isSignedIn,
     init,
     refreshRole,

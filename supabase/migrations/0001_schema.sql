@@ -136,5 +136,6 @@ create policy photos_write on storage.objects
 
 -- ── first admin ─────────────────────────────────────────────────────────
 -- After the first Google sign-in, run (as service_role / dashboard):
---   insert into user_roles (user_id, role) values ('<your-auth-uid>', 'editor');
+--   insert into user_roles (user_id, role) values ('<your-auth-uid>', 'editor')
+--   on conflict (user_id) do update set role = excluded.role;
 -- That editor can then grant further roles from the app (future UI) or SQL.

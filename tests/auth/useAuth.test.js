@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { useAuth } from '../../src/auth/useAuth'
 import { isSupabaseConfigured } from '../../src/config/env'
 
@@ -25,5 +25,26 @@ describe('useAuth (local mode — no Supabase credentials in test env)', () => {
     expect(auth.authError.value).toBe('')
     await auth.signOut()
     expect(auth.role.value).toBe('editor')
+  })
+})
+
+describe('useAuth (remote mode)', () => {
+  it('shows why the OAuth redirect failed', async () => {
+    vi.resetModules()
+    vi.doMock('../../src/config/env', () => ({ isSupabaseConfigured: () => true }))
+    vi.doMock('../../src/lib/supabaseClient', () => ({
+      getSupabaseClient: () => ({
+        auth: {
+          initialize: async () => ({ error: new Error('Unable to exchange external code') }),
+          getSession: async () => ({ data: { session: null } }),
+          onAuthStateChange: () => {}
+        }
+      })
+    }))
+    const { useAuth: useRemoteAuth } = await import('../../src/auth/useAuth')
+    const auth = useRemoteAuth()
+    await auth.init()
+    expect(auth.authError.value).toBe('Sign-in failed: Unable to exchange external code')
+    expect(auth.isSignedIn.value).toBe(false)
   })
 })
