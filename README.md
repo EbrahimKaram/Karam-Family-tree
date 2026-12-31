@@ -5,8 +5,9 @@ like a deep-space observatory — dark canvas, glowing connections, glassy node 
 
 **Browse:** pan & zoom the canvas, click a node to see details, use the search box to
 jump to anyone. **Edit:** right-click a node for actions (add child / spouse / parents,
-delete, collapse), or click a node and edit every field in the sidebar. Edits are saved
-to the browser's localStorage.
+delete, collapse), or click a node and edit every field in the sidebar. Arabic-name
+fields suggest locally generated Arabic spellings when Latin letters are typed.
+Edits are saved to the active backend.
 
 ## Run it locally
 

@@ -23,8 +23,22 @@
 
       <section class="field-group">
         <h3>Arabic Name</h3>
-        <label><span>الاسم الأول</span><input v-model="form.first_name_ar" dir="rtl" /></label>
-        <label><span>اسم العائلة</span><input v-model="form.last_name_ar" dir="rtl" /></label>
+        <div class="arabic-field">
+          <label class="arabic-field-label" for="first-name-ar">الاسم الأول</label>
+          <ArabicNameInput
+            id="first-name-ar"
+            v-model="form.first_name_ar"
+            :known-names="knownFirstNames"
+          />
+        </div>
+        <div class="arabic-field">
+          <label class="arabic-field-label" for="last-name-ar">اسم العائلة</label>
+          <ArabicNameInput
+            id="last-name-ar"
+            v-model="form.last_name_ar"
+            :known-names="knownLastNames"
+          />
+        </div>
       </section>
 
       <section class="field-group">
@@ -120,6 +134,7 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { normalizePerson, validatePerson } from '../family/personForm'
+import ArabicNameInput from './ArabicNameInput.vue'
 
 const props = defineProps({
   person: { type: Object, required: true },
@@ -183,6 +198,18 @@ const alreadyLinkedIds = computed(() => {
 
 const linkableSpouses = computed(() =>
   props.people.filter(p => !alreadyLinkedIds.value.has(p.id))
+)
+
+const knownFirstNames = computed(() =>
+  props.people
+    .filter(person => person.first_name && person.first_name_ar)
+    .map(person => ({ latin: person.first_name, arabic: person.first_name_ar }))
+)
+
+const knownLastNames = computed(() =>
+  props.people
+    .filter(person => person.last_name && person.last_name_ar)
+    .map(person => ({ latin: person.last_name, arabic: person.last_name_ar }))
 )
 
 function linkSpouse() {
@@ -335,6 +362,19 @@ onMounted(() => {
   color: var(--ink2);
 }
 .field-group label span {
+  font-weight: 500;
+  font-size: 12px;
+  color: var(--muted);
+}
+.arabic-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.field-group .arabic-field-label {
+  display: block;
+  margin: 0;
   font-weight: 500;
   font-size: 12px;
   color: var(--muted);
