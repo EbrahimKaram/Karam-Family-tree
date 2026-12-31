@@ -32,7 +32,7 @@ export function buildPersonCard(g, {
     .attr('width', NW).attr('height', NH)
     .attr('rx', 12).attr('ry', 12)
     .attr('fill', C.cardFill)
-    .attr('fill-opacity', 0.96)
+    .attr('fill-opacity', 1)
     .attr('stroke', d => d.id === selectedPersonId ? C.selected : C.cardStroke)
     .attr('stroke-width', d => d.id === selectedPersonId ? 2.5 : 1.25)
     .style('filter', 'url(#card-shadow)')

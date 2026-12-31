@@ -60,7 +60,7 @@
         <button class="btn-ghost" @click="doUndo" :disabled="!canEdit || !canUndo" title="Undo last change">Undo</button>
         <button class="btn-ghost" @click="doRedo" :disabled="!canEdit || !canRedo" title="Redo">Redo</button>
         <button class="btn-primary" @click="onAddRootPerson" :disabled="!canEdit">+ Add Person</button>
-        <button class="btn-ghost" @click="doReset" :disabled="!canEdit">Reset Data</button>
+        <button v-if="mode === 'local'" class="btn-ghost" @click="doReset" :disabled="!canEdit">Reset Data</button>
       </div>
     </header>
 
