@@ -1,4 +1,5 @@
 const NAME_FIELDS = ['first_name', 'last_name', 'first_name_ar', 'last_name_ar']
+const OPTIONAL_NAME_FIELDS = ['maiden_name', 'maiden_name_ar']
 
 export function createPersonDraft(overrides = {}) {
   return {
@@ -6,6 +7,8 @@ export function createPersonDraft(overrides = {}) {
     last_name: '',
     first_name_ar: '',
     last_name_ar: '',
+    maiden_name: '',
+    maiden_name_ar: '',
     gender: 'Male',
     birthday: '',
     father_id: null,
@@ -21,7 +24,7 @@ export function createPersonDraft(overrides = {}) {
 
 export function normalizePerson(person) {
   const normalized = { ...person }
-  for (const key of [...NAME_FIELDS, 'birthday', 'religion', 'national_id', 'registration', 'notes', 'photo_url']) {
+  for (const key of [...NAME_FIELDS, ...OPTIONAL_NAME_FIELDS, 'birthday', 'religion', 'national_id', 'registration', 'notes', 'photo_url']) {
     if (typeof normalized[key] === 'string') normalized[key] = normalized[key].trim()
   }
   return normalized
@@ -35,9 +38,16 @@ export function validatePerson(person) {
   return ''
 }
 
+export function personMaidenName(person) {
+  if (person?.gender !== 'Female') return ''
+  return person?.maiden_name || person?.maiden_name_ar || ''
+}
+
 export function personDisplayName(person) {
   const english = ((person?.first_name || '') + ' ' + (person?.last_name || '')).trim()
-  if (english) return english
   const arabic = ((person?.first_name_ar || '') + ' ' + (person?.last_name_ar || '')).trim()
-  return arabic || 'Unnamed'
+  const name = english || arabic
+  if (!name) return 'Unnamed'
+  const maidenName = personMaidenName(person)
+  return maidenName ? `${name} (née ${maidenName})` : name
 }

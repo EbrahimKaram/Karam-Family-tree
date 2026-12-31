@@ -44,6 +44,9 @@ sign-in. If the account already exists, changing the allowlist grants or updates
 its role immediately. Removing an allowlist row does not revoke an already
 granted role; update or delete the corresponding `user_roles` row instead.
 
+`0006_maiden_names.sql` adds optional English and Arabic maiden-name columns to
+the `people` table. Apply it before running a build that expects those fields.
+
 ## 3. Grant the first editor
 
 Sign in once via the app (Google), then in SQL:

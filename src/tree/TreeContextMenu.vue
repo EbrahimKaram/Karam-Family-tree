@@ -11,6 +11,7 @@
     @keydown.up.prevent="moveFocus(-1)"
     @keydown.down.prevent="moveFocus(1)"
   >
+    <button role="menuitem" @click="$emit('action', 'edit')">Edit details</button>
     <button role="menuitem" @click="$emit('action', 'addChild')">Add child</button>
     <button v-if="!menu.hasSpouse" role="menuitem" @click="$emit('action', 'addSpouse')">Add spouse</button>
     <button v-if="!menu.hasParents" role="menuitem" @click="$emit('action', 'addParents')">Add parents</button>

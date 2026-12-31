@@ -48,6 +48,7 @@
             <span class="sr-name">{{ displayName(p) }}</span>
             <span class="sr-ar" v-if="p.first_name_ar || p.last_name_ar">
               {{ (p.first_name_ar || '') + ' ' + (p.last_name_ar || '') }}
+              <template v-if="p.gender === 'Female' && p.maiden_name_ar"> · {{ p.maiden_name_ar }}</template>
             </span>
           </li>
         </ul>
@@ -247,7 +248,10 @@ const searchResults = computed(() => {
     .filter(p => {
       const en = ((p.first_name || '') + ' ' + (p.last_name || '')).toLowerCase()
       const ar = (p.first_name_ar || '') + ' ' + (p.last_name_ar || '')
-      return en.includes(q) || ar.includes(q)
+      const maiden = p.gender === 'Female'
+        ? ((p.maiden_name || '') + ' ' + (p.maiden_name_ar || '')).toLowerCase()
+        : ''
+      return en.includes(q) || ar.includes(q) || maiden.includes(q)
     })
     .slice(0, 8)
 })

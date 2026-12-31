@@ -19,6 +19,10 @@
         <h3>English Name</h3>
         <label><span>First Name</span><input v-model="form.first_name" autocomplete="given-name" /></label>
         <label><span>Last Name</span><input v-model="form.last_name" autocomplete="family-name" /></label>
+        <label v-if="form.gender === 'Female'">
+          <span>Maiden / Birth Surname</span>
+          <input v-model="form.maiden_name" autocomplete="off" placeholder="Optional" />
+        </label>
       </section>
 
       <section class="field-group">
@@ -29,6 +33,14 @@
             id="first-name-ar"
             v-model="form.first_name_ar"
             :known-names="knownFirstNames"
+          />
+        </div>
+        <div v-if="form.gender === 'Female'" class="arabic-field">
+          <label class="arabic-field-label" for="maiden-name-ar">اسم العائلة قبل الزواج</label>
+          <ArabicNameInput
+            id="maiden-name-ar"
+            v-model="form.maiden_name_ar"
+            :known-names="knownLastNames"
           />
         </div>
         <div class="arabic-field">
@@ -109,8 +121,11 @@
             <select v-model="newSpouseId" class="spouse-select">
               <option value="">— Link existing person as spouse —</option>
               <option v-for="p in linkableSpouses" :key="p.id" :value="p.id">
-                {{ p.first_name }} {{ p.last_name }}
-                <template v-if="p.first_name_ar || p.last_name_ar"> · {{ p.first_name_ar }} {{ p.last_name_ar }}</template>
+                {{ personDisplayName(p) }}
+                <template v-if="p.first_name_ar || p.last_name_ar || p.maiden_name_ar">
+                  · {{ p.first_name_ar }} {{ p.last_name_ar }}
+                  <template v-if="p.gender === 'Female' && p.maiden_name_ar"> ({{ p.maiden_name_ar }})</template>
+                </template>
               </option>
             </select>
             <button class="btn-link" :disabled="!newSpouseId" @click="linkSpouse">Link</button>
@@ -133,7 +148,7 @@
 
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { normalizePerson, validatePerson } from '../family/personForm'
+import { createPersonDraft, normalizePerson, personDisplayName, validatePerson } from '../family/personForm'
 import ArabicNameInput from './ArabicNameInput.vue'
 
 const props = defineProps({
@@ -159,7 +174,7 @@ const photoInput = ref(null)
 const photoFile = ref(null)
 
 function loadForm() {
-  form.value = { ...props.person }
+  form.value = { ...createPersonDraft(), ...props.person }
   formError.value = ''
   initialSnapshot.value = JSON.stringify(form.value)
   clearPhotoSelection()
@@ -181,7 +196,7 @@ const marriageList = computed(() => {
     const spouse = props.people.find(p => p.id === spouseId)
     return {
       marriage: m,
-      spouseName: spouse ? (spouse.first_name + ' ' + spouse.last_name).trim() : 'Unknown'
+      spouseName: spouse ? personDisplayName(spouse) : 'Unknown'
     }
   })
 })
@@ -208,8 +223,11 @@ const knownFirstNames = computed(() =>
 
 const knownLastNames = computed(() =>
   props.people
-    .filter(person => person.last_name && person.last_name_ar)
-    .map(person => ({ latin: person.last_name, arabic: person.last_name_ar }))
+    .flatMap(person => [
+      { latin: person.last_name, arabic: person.last_name_ar },
+      { latin: person.maiden_name, arabic: person.maiden_name_ar }
+    ])
+    .filter(pair => pair.latin && pair.arabic)
 )
 
 function linkSpouse() {
