@@ -10,8 +10,6 @@
    (`https://www.ebrahimkaram.com/Karam-Family-tree/`) and add both that URL
    and `http://localhost:5173/` to Redirect URLs. Remove stale redirect URLs
    such as `http://localhost:3000/`.
-4. **Database → Publications**: add `people` and `marriages` to
-   `supabase_realtime`.
 
 ## 2. Apply the schema
 
@@ -46,6 +44,9 @@ granted role; update or delete the corresponding `user_roles` row instead.
 
 `0006_maiden_names.sql` adds optional English and Arabic maiden-name columns to
 the `people` table. Apply it before running a build that expects those fields.
+
+`0007_realtime_publication.sql` adds `people` and `marriages` to the
+`supabase_realtime` publication so open browsers receive live updates.
 
 ## 3. Grant the first editor
 

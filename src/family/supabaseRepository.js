@@ -3,10 +3,12 @@
  * Implements the FamilyRepository interface (see family/repository.js).
  *
  * Sync strategy (deliberately simple for family scale): every save() compares
- * the snapshot with the last known remote rows, upserts only changed rows,
- * and deletes remote rows missing locally. Rapid saves and realtime reloads
- * are coalesced. Realtime changes are applied by the composable's
- * applyRemote(), which ignores echo payloads identical to local state.
+ * the snapshot with what the app last loaded or saved, and sends only the rows
+ * the user changed or removed. Rows the app has never seen (another editor's
+ * additions) are never deleted. Rapid saves and realtime reloads are
+ * coalesced, and unsent changes are kept on top of reloaded data. Realtime
+ * changes are applied by the composable's applyRemote(), which ignores echo
+ * payloads identical to local state.
  */
 import '../lib/supabaseClient'
 import './repository'
@@ -96,110 +98,145 @@ function marriageToRow(m) {
   }
 }
 
+function sameRow(left, right) {
+  return left !== undefined && JSON.stringify(left) === JSON.stringify(right)
+}
+
+const emptyChanges = () => ({ upsert: new Map(), remove: new Set() })
+const emptyBatch = () => ({ people: emptyChanges(), marriages: emptyChanges() })
+
+// Postgres data, constraint and permission errors: resending cannot succeed.
+const isRejection = (error) => /^(22|23|42)/.test(error.code || '')
+
 export function createSupabaseRepository(client) {
   if (!client) throw new Error('Supabase client is not configured.')
 
-  let pending = null
+  // Rows as the app last loaded or saved them; save() diffs against these.
+  const known = { people: new Map(), marriages: new Map() }
+  // Changes the server has not accepted yet.
+  let pending = emptyBatch()
   let timer = 0
   let waiters = []
-  let knownPeople = new Map()
-  let knownMarriages = new Map()
+  let flushing = Promise.resolve()
+  let flushCount = 0
+
+  function queueChanges(table, rows) {
+    const next = new Map(rows.map(row => [row.id, row]))
+    const changes = pending[table]
+    for (const [id, row] of next) {
+      if (sameRow(known[table].get(id), row)) continue
+      changes.upsert.set(id, row)
+      changes.remove.delete(id)
+    }
+    for (const id of known[table].keys()) {
+      if (next.has(id)) continue
+      changes.upsert.delete(id)
+      changes.remove.add(id)
+    }
+    known[table] = next
+  }
 
   async function flush() {
-    timer = 0
-    const snap = pending
-    pending = null
+    const batch = pending
+    pending = emptyBatch()
     const done = waiters
     waiters = []
+    flushCount++
     try {
-      await pushSnapshot(snap)
+      await upsertRows(PEOPLE_TABLE, batch.people, 'people')
+      await upsertRows(MARRIAGES_TABLE, batch.marriages, 'marriages')
+      await deleteRows(MARRIAGES_TABLE, batch.marriages, 'marriages delete')
+      await deleteRows(PEOPLE_TABLE, batch.people, 'people delete')
       done.forEach(([resolve]) => resolve())
     } catch (e) {
+      requeue(batch)
       done.forEach(([, reject]) => reject(e))
     }
   }
 
-  async function pushSnapshot(snap) {
-    const people = snap.people || []
-    const marriages = snap.marriages || []
+  async function upsertRows(table, changes, label) {
+    if (!changes.upsert.size) return
+    const { error } = await client
+      .from(table)
+      .upsert([...changes.upsert.values()], { onConflict: 'id' })
+    if (error) {
+      if (isRejection(error)) changes.upsert.clear()
+      throw new Error(`Sync failed (${label}): ${error.message}`)
+    }
+    changes.upsert.clear()
+  }
 
-    const peopleRows = people.map(personToRow)
-    const changedPeople = peopleRows.filter(row =>
-      !sameRow(knownPeople.get(row.id), row)
-    )
-    if (changedPeople.length) {
-      const { error } = await client
-        .from(PEOPLE_TABLE)
-        .upsert(changedPeople, { onConflict: 'id' })
-      if (error) throw new Error('Sync failed (people): ' + error.message)
+  async function deleteRows(table, changes, label) {
+    if (!changes.remove.size) return
+    const { error } = await client.from(table).delete().in('id', [...changes.remove])
+    if (error) {
+      if (isRejection(error)) changes.remove.clear()
+      throw new Error(`Sync failed (${label}): ${error.message}`)
     }
-    // Delete remote people missing locally (collect orphans first so FKs
-    // don't block: marriages referencing them are deleted below anyway,
-    // and people.father_id/mother_id are ON DELETE SET NULL).
-    const { data: remotePeople, error: idsError } = await client
-      .from(PEOPLE_TABLE)
-      .select('id')
-    if (idsError) throw new Error('Sync failed (people scan): ' + idsError.message)
-    const keepPerson = new Set(people.map(p => p.id))
-    const dropPerson = (remotePeople || []).map(r => r.id).filter(id => !keepPerson.has(id))
-    if (dropPerson.length) {
-      const { error } = await client.from(PEOPLE_TABLE).delete().in('id', dropPerson)
-      if (error) throw new Error('Sync failed (people delete): ' + error.message)
-    }
+    changes.remove.clear()
+  }
 
-    const marriageRows = marriages.map(marriageToRow)
-    const changedMarriages = marriageRows.filter(row =>
-      !sameRow(knownMarriages.get(row.id), row)
-    )
-    if (changedMarriages.length) {
-      const { error } = await client
-        .from(MARRIAGES_TABLE)
-        .upsert(changedMarriages, { onConflict: 'id' })
-      if (error) throw new Error('Sync failed (marriages): ' + error.message)
+  /** Keep a failed batch for the next save, without overriding newer edits. */
+  function requeue(batch) {
+    for (const table of ['people', 'marriages']) {
+      const newer = pending[table]
+      for (const [id, row] of batch[table].upsert) {
+        if (!newer.upsert.has(id) && !newer.remove.has(id)) newer.upsert.set(id, row)
+      }
+      for (const id of batch[table].remove) {
+        if (!newer.upsert.has(id)) newer.remove.add(id)
+      }
     }
-    const { data: remoteMarriages, error: mIdsError } = await client
-      .from(MARRIAGES_TABLE)
-      .select('id')
-    if (mIdsError) throw new Error('Sync failed (marriages scan): ' + mIdsError.message)
-    const keepMarriage = new Set(marriages.map(m => m.id))
-    const dropMarriage = (remoteMarriages || []).map(r => r.id).filter(id => !keepMarriage.has(id))
-    if (dropMarriage.length) {
-      const { error } = await client.from(MARRIAGES_TABLE).delete().in('id', dropMarriage)
-      if (error) throw new Error('Sync failed (marriages delete): ' + error.message)
-    }
+  }
 
-    knownPeople = new Map(peopleRows.map(row => [row.id, row]))
-    knownMarriages = new Map(marriageRows.map(row => [row.id, row]))
+  /** Server rows with unsent changes on top; becomes the new diff baseline. */
+  function withPending(table, serverRows, fromRow, toRow) {
+    const byId = new Map(serverRows.map(row => [row.id, fromRow(row)]))
+    for (const [id, row] of pending[table].upsert) byId.set(id, fromRow(row))
+    for (const id of pending[table].remove) byId.delete(id)
+    const items = [...byId.values()]
+    known[table] = new Map(items.map(item => [item.id, toRow(item)]))
+    return items
+  }
+
+  async function fetchSnapshot() {
+    let results
+    let flushesBefore
+    // A read that overlaps one of our writes may be half old: read again.
+    do {
+      await flushing
+      flushesBefore = flushCount
+      results = await Promise.all([
+        client.from(PEOPLE_TABLE).select(PERSON_COLUMNS.join(',')),
+        client.from(MARRIAGES_TABLE).select(MARRIAGE_COLUMNS.join(','))
+      ])
+    } while (flushesBefore !== flushCount)
+    const [{ data: people, error: pErr }, { data: marriages, error: mErr }] = results
+    if (pErr) throw new Error('Could not load people: ' + pErr.message)
+    if (mErr) throw new Error('Could not load marriages: ' + mErr.message)
+    return {
+      people: withPending('people', people || [], personFromRow, personToRow),
+      marriages: withPending('marriages', marriages || [], marriageFromRow, marriageToRow)
+    }
   }
 
   async function load() {
-    const [{ data: people, error: pErr }, { data: marriages, error: mErr }] = await Promise.all([
-      client.from(PEOPLE_TABLE).select(PERSON_COLUMNS.join(',')),
-      client.from(MARRIAGES_TABLE).select(MARRIAGE_COLUMNS.join(','))
-    ])
-    if (pErr) throw new Error('Could not load people: ' + pErr.message)
-    if (mErr) throw new Error('Could not load marriages: ' + mErr.message)
-    const mappedPeople = (people || []).map(personFromRow)
-    const mappedMarriages = (marriages || []).map(marriageFromRow)
-    knownPeople = new Map(mappedPeople.map(person => [person.id, personToRow(person)]))
-    knownMarriages = new Map(mappedMarriages.map(marriage => [marriage.id, marriageToRow(marriage)]))
-    if ((!people || !people.length) && (!marriages || !marriages.length)) return null
-    return {
-      people: mappedPeople,
-      marriages: mappedMarriages
-    }
+    const snap = await fetchSnapshot()
+    return snap.people.length || snap.marriages.length ? snap : null
   }
 
   return {
     load,
 
     save(snap) {
-      pending = JSON.parse(JSON.stringify(snap))
+      queueChanges('people', (snap.people || []).map(personToRow))
+      queueChanges('marriages', (snap.marriages || []).map(marriageToRow))
       const promise = new Promise((resolve, reject) => {
         waiters.push([resolve, reject])
       })
-      if (timer) clearTimeout(timer)
-      timer = setTimeout(flush, SAVE_DEBOUNCE_MS)
+      clearTimeout(timer)
+      // One flush at a time, so an older write can't land after a newer one.
+      timer = setTimeout(() => { flushing = flushing.then(flush) }, SAVE_DEBOUNCE_MS)
       return promise
     },
 
@@ -217,8 +254,9 @@ export function createSupabaseRepository(client) {
         }
         reloading = true
         try {
-          const snap = await load()
-          if (snap) cb(snap)
+          // Deliver empty tables too: the baseline and the app must agree.
+          const snap = await fetchSnapshot()
+          if (!stopped) cb(snap)
         } catch {
           // transient realtime hiccup: keep local state, next event retries
         } finally {
@@ -262,9 +300,5 @@ export function createSupabaseRepository(client) {
       const { data } = client.storage.from(PHOTO_BUCKET).getPublicUrl(path)
       return data.publicUrl
     }
-  }
-
-  function sameRow(left, right) {
-    return left !== undefined && JSON.stringify(left) === JSON.stringify(right)
   }
 }

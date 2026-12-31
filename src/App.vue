@@ -59,8 +59,8 @@
         <LoginButton />
         <button class="btn-ghost" @click="doUndo" :disabled="!canEdit || !canUndo" title="Undo last change">Undo</button>
         <button class="btn-ghost" @click="doRedo" :disabled="!canEdit || !canRedo" title="Redo">Redo</button>
-        <button class="btn-primary" @click="onAddRootPerson" :disabled="!canEdit">+ Add Person</button>
-        <button v-if="mode === 'local'" class="btn-ghost" @click="doReset" :disabled="!canEdit">Reset Data</button>
+        <button class="btn-primary" @click="onAddRootPerson" :disabled="!canEdit || loadState !== 'ready'">+ Add Person</button>
+        <button v-if="mode === 'local'" class="btn-ghost" @click="doReset" :disabled="!canEdit || loadState !== 'ready'">Reset Data</button>
       </div>
     </header>
 
@@ -80,6 +80,14 @@
         <h2>Access not available</h2>
         <p>This Google account's name does not end in Karam. Contact an editor if you should have access.</p>
         <LoginButton />
+      </div>
+      <div v-else-if="loadState === 'error'" class="auth-gate" role="alert">
+        <h2>Couldn't load the family tree</h2>
+        <p>Nothing was changed. Check your connection and try again.</p>
+        <button type="button" class="btn-primary" @click="loadData">Try again</button>
+      </div>
+      <div v-else-if="loadState !== 'ready'" class="auth-gate">
+        <p>Loading…</p>
       </div>
       <template v-else>
       <FamilyTreeD3
@@ -172,9 +180,11 @@ const {
   selectedPersonId,
   canEdit,
   lastError,
+  loadState,
   canUndo,
   canRedo,
   loadData,
+  unload,
   resetToSeed,
   stopSyncing,
   updatePerson,
@@ -198,9 +208,8 @@ function showGuardError(fallback) {
 }
 
 onMounted(async () => {
-  await auth.init()
-  if (canView.value) await loadData()
   window.addEventListener('click', closeSearch)
+  await auth.init()
 })
 
 onBeforeUnmount(() => {
@@ -232,6 +241,18 @@ watch(searchQuery, () => {
 watch(lastError, (message) => {
   if (message) showFeedback(message, 'error')
 })
+
+// Access can arrive or end at any time (role lookup, sign-in or sign-out in
+// any tab): load when it arrives, drop data and live updates when it ends.
+watch(() => authReady.value && canView.value, (allowed) => {
+  if (allowed) {
+    loadData()
+    return
+  }
+  unload()
+  closeEditor()
+  confirmation.value = null
+}, { immediate: true })
 
 function closeSearch(e) {
   if (searchWrapRef.value && !searchWrapRef.value.contains(e.target)) {

@@ -24,6 +24,12 @@ let activeCanEdit = defaultCanEdit
 // Composable stays UI-agnostic: it never calls alert()/confirm() itself.
 const lastError = ref('')
 
+// 'idle' | 'loading' | 'ready' | 'error'. Nothing may be edited or saved
+// unless 'ready', or an empty tree would be written over the stored one.
+const loadState = ref('idle')
+// Bumped by unload() so a slow, superseded load() is ignored.
+let loadGeneration = 0
+
 // ── Undo ────────────────────────────────────────────────────────────────
 // Snapshot-based; covers people + marriages. collapsedIds/selection are
 // view state and intentionally excluded. Every persist() pushes the whole
@@ -78,20 +84,31 @@ function clearHistory() {
   future.value = []
 }
 
-let _nextId = 1000
+// Random so two editors can never mint the same ID. getRandomValues (unlike
+// randomUUID) also works over plain http, e.g. a dev server on the LAN.
+function randomId(prefix) {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return prefix + Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
+}
 
 function nextId() {
-  return 'p' + (_nextId++)
+  return randomId('p')
 }
 
 function nextMarriageId() {
-  return 'm' + (_nextId++)
+  return randomId('m')
 }
 
 function requireEdit(action = 'edit') {
-  if (activeCanEdit.value) return true
-  lastError.value = `You don't have permission to ${action}. Ask an editor for access.`
-  return false
+  if (!activeCanEdit.value) {
+    lastError.value = `You don't have permission to ${action}. Ask an editor for access.`
+    return false
+  }
+  if (loadState.value !== 'ready') {
+    lastError.value = 'The family tree has not loaded yet.'
+    return false
+  }
+  return true
 }
 
 /** Fire-and-forget persist: mutations stay sync, storage errors surface. */
@@ -133,38 +150,49 @@ function stopSyncing() {
   stopSync = null
 }
 
+/** Drop the loaded tree and its live subscription (e.g. on sign-out). */
+function unload() {
+  loadGeneration++
+  stopSyncing()
+  loadState.value = 'idle'
+  people.value = []
+  marriages.value = []
+  selectedPersonId.value = null
+  clearHistory()
+}
+
 export function useFamilyTree(deps = {}) {
   if (deps.repository) {
     activeRepository = deps.repository
-    stopSyncing()
+    unload()
   }
   if (deps.canEdit) activeCanEdit = deps.canEdit
 
   async function loadData() {
-    stopSyncing()
+    unload()
+    const generation = loadGeneration
+    loadState.value = 'loading'
+    lastError.value = ''
     let stored = null
     try {
       stored = await activeRepository.load()
     } catch (e) {
+      if (generation !== loadGeneration) return false
+      // A failed read is not an empty tree: never seed or save from here.
+      loadState.value = 'error'
       lastError.value = e && e.message ? e.message : 'Could not load data.'
+      return false
     }
+    if (generation !== loadGeneration) return false
+    loadState.value = 'ready'
     if (stored) {
       people.value = stored.people || []
       marriages.value = stored.marriages || []
     } else {
       loadSeedData(activeCanEdit.value)
     }
-    clearHistory()
-    // Set next ID counter above any existing IDs
-    const allIds = [
-      ...people.value.map(p => p.id),
-      ...marriages.value.map(m => m.id)
-    ]
-    allIds.forEach(id => {
-      const num = parseInt(String(id || '').replace(/\D/g, ''), 10)
-      if (!isNaN(num) && num >= _nextId) _nextId = num + 1
-    })
     startSync()
+    return true
   }
 
   function loadSeedData(shouldPersist = true) {
@@ -468,9 +496,11 @@ export function useFamilyTree(deps = {}) {
     // call only — later calls reuse the already-active ref.
     canEdit: activeCanEdit,
     lastError,
+    loadState,
     canUndo,
     canRedo,
     loadData,
+    unload,
     resetToSeed,
     updatePerson,
     addPerson,

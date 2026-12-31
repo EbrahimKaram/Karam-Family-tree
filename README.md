@@ -16,7 +16,7 @@ npm install
 npm run dev      # dev server with hot reload
 npm run build    # production build into dist/
 npm run preview  # preview the production build
-npm test         # vitest suite (61 tests: guards, undo, layout, repos, UI)
+npm test         # vitest suite (guards, undo, layout, repos, UI)
 ```
 
 ## Backend: local or Supabase
