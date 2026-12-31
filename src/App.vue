@@ -176,6 +176,7 @@ const {
   canRedo,
   loadData,
   resetToSeed,
+  stopSyncing,
   updatePerson,
   addPerson,
   deletePerson,
@@ -203,6 +204,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  stopSyncing()
   window.removeEventListener('click', closeSearch)
   clearTimeout(feedbackTimer)
 })

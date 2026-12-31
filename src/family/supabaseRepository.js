@@ -2,12 +2,11 @@
  * supabaseRepository — Postgres + Storage backend.
  * Implements the FamilyRepository interface (see family/repository.js).
  *
- * Sync strategy (deliberately simple for family scale): every save() pushes
- * the whole snapshot — upsert all rows, delete remote rows missing locally.
- * Rapid saves (undo bursts, repeated Save clicks) are debounced into one
- * flush. Realtime changes arrive via subscribe() and are applied by the
- * composable's applyRemote(), which ignores echo payloads identical to
- * local state.
+ * Sync strategy (deliberately simple for family scale): every save() compares
+ * the snapshot with the last known remote rows, upserts only changed rows,
+ * and deletes remote rows missing locally. Rapid saves and realtime reloads
+ * are coalesced. Realtime changes are applied by the composable's
+ * applyRemote(), which ignores echo payloads identical to local state.
  */
 import '../lib/supabaseClient'
 import './repository'
@@ -23,6 +22,7 @@ const PHOTO_EXTENSIONS = {
   'image/gif': 'gif'
 }
 const SAVE_DEBOUNCE_MS = 800
+const REALTIME_RELOAD_DEBOUNCE_MS = 200
 
 const PERSON_COLUMNS = [
   'id', 'national_id', 'first_name', 'last_name', 'first_name_ar',
@@ -102,6 +102,8 @@ export function createSupabaseRepository(client) {
   let pending = null
   let timer = 0
   let waiters = []
+  let knownPeople = new Map()
+  let knownMarriages = new Map()
 
   async function flush() {
     timer = 0
@@ -121,10 +123,14 @@ export function createSupabaseRepository(client) {
     const people = snap.people || []
     const marriages = snap.marriages || []
 
-    if (people.length) {
+    const peopleRows = people.map(personToRow)
+    const changedPeople = peopleRows.filter(row =>
+      !sameRow(knownPeople.get(row.id), row)
+    )
+    if (changedPeople.length) {
       const { error } = await client
         .from(PEOPLE_TABLE)
-        .upsert(people.map(personToRow), { onConflict: 'id' })
+        .upsert(changedPeople, { onConflict: 'id' })
       if (error) throw new Error('Sync failed (people): ' + error.message)
     }
     // Delete remote people missing locally (collect orphans first so FKs
@@ -141,10 +147,14 @@ export function createSupabaseRepository(client) {
       if (error) throw new Error('Sync failed (people delete): ' + error.message)
     }
 
-    if (marriages.length) {
+    const marriageRows = marriages.map(marriageToRow)
+    const changedMarriages = marriageRows.filter(row =>
+      !sameRow(knownMarriages.get(row.id), row)
+    )
+    if (changedMarriages.length) {
       const { error } = await client
         .from(MARRIAGES_TABLE)
-        .upsert(marriages.map(marriageToRow), { onConflict: 'id' })
+        .upsert(changedMarriages, { onConflict: 'id' })
       if (error) throw new Error('Sync failed (marriages): ' + error.message)
     }
     const { data: remoteMarriages, error: mIdsError } = await client
@@ -157,6 +167,9 @@ export function createSupabaseRepository(client) {
       const { error } = await client.from(MARRIAGES_TABLE).delete().in('id', dropMarriage)
       if (error) throw new Error('Sync failed (marriages delete): ' + error.message)
     }
+
+    knownPeople = new Map(peopleRows.map(row => [row.id, row]))
+    knownMarriages = new Map(marriageRows.map(row => [row.id, row]))
   }
 
   async function load() {
@@ -166,10 +179,14 @@ export function createSupabaseRepository(client) {
     ])
     if (pErr) throw new Error('Could not load people: ' + pErr.message)
     if (mErr) throw new Error('Could not load marriages: ' + mErr.message)
+    const mappedPeople = (people || []).map(personFromRow)
+    const mappedMarriages = (marriages || []).map(marriageFromRow)
+    knownPeople = new Map(mappedPeople.map(person => [person.id, personToRow(person)]))
+    knownMarriages = new Map(mappedMarriages.map(marriage => [marriage.id, marriageToRow(marriage)]))
     if ((!people || !people.length) && (!marriages || !marriages.length)) return null
     return {
-      people: (people || []).map(personFromRow),
-      marriages: (marriages || []).map(marriageFromRow)
+      people: mappedPeople,
+      marriages: mappedMarriages
     }
   }
 
@@ -187,20 +204,44 @@ export function createSupabaseRepository(client) {
     },
 
     subscribe(cb) {
+      let reloadTimer = 0
+      let stopped = false
+      let reloading = false
+      let reloadQueued = false
+
       const reload = async () => {
+        if (stopped) return
+        if (reloading) {
+          reloadQueued = true
+          return
+        }
+        reloading = true
         try {
           const snap = await load()
           if (snap) cb(snap)
         } catch {
           // transient realtime hiccup: keep local state, next event retries
+        } finally {
+          reloading = false
+          if (reloadQueued && !stopped) {
+            reloadQueued = false
+            scheduleReload()
+          }
         }
+      }
+      const scheduleReload = () => {
+        if (stopped) return
+        clearTimeout(reloadTimer)
+        reloadTimer = setTimeout(reload, REALTIME_RELOAD_DEBOUNCE_MS)
       }
       const channel = client
         .channel('family-tree')
-        .on('postgres_changes', { event: '*', schema: 'public', table: PEOPLE_TABLE }, reload)
-        .on('postgres_changes', { event: '*', schema: 'public', table: MARRIAGES_TABLE }, reload)
+        .on('postgres_changes', { event: '*', schema: 'public', table: PEOPLE_TABLE }, scheduleReload)
+        .on('postgres_changes', { event: '*', schema: 'public', table: MARRIAGES_TABLE }, scheduleReload)
         .subscribe()
       return () => {
+        stopped = true
+        clearTimeout(reloadTimer)
         client.removeChannel(channel)
       }
     },
@@ -221,5 +262,9 @@ export function createSupabaseRepository(client) {
       const { data } = client.storage.from(PHOTO_BUCKET).getPublicUrl(path)
       return data.publicUrl
     }
+  }
+
+  function sameRow(left, right) {
+    return left !== undefined && JSON.stringify(left) === JSON.stringify(right)
   }
 }
