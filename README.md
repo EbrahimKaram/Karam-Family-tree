@@ -16,7 +16,7 @@ npm install
 npm run dev      # dev server with hot reload
 npm run build    # production build into dist/
 npm run preview  # preview the production build
-npm test         # vitest suite (37 tests: guards, undo, layout, repos)
+npm test         # vitest suite (61 tests: guards, undo, layout, repos, UI)
 ```
 
 ## Backend: local or Supabase
@@ -71,9 +71,10 @@ URL Configuration**.
 
 ### Person fields
 
-`id`, `first_name`, `last_name`, `first_name_ar`, `last_name_ar`, `gender`
-(`Male`/`Female`), `birthday`, `father_id`, `mother_id`, `religion`,
-`national_id`, `registration`, `notes`, `photo_url`.
+`id`, `first_name`, `last_name`, `first_name_ar`, `last_name_ar`,
+`maiden_name`, `maiden_name_ar`, `gender` (`Male`/`Female`), `birthday`,
+`father_id`, `mother_id`, `religion`, `national_id`, `registration`, `notes`,
+`photo_url`. Maiden names are optional and shown only for female records.
 
 ## Structure
 

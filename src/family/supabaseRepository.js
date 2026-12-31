@@ -26,7 +26,7 @@ const SAVE_DEBOUNCE_MS = 800
 
 const PERSON_COLUMNS = [
   'id', 'national_id', 'first_name', 'last_name', 'first_name_ar',
-  'last_name_ar', 'father_id', 'mother_id', 'gender', 'birthday',
+  'last_name_ar', 'maiden_name', 'maiden_name_ar', 'father_id', 'mother_id', 'gender', 'birthday',
   'religion', 'registration', 'notes', 'photo_url'
 ]
 
@@ -42,6 +42,8 @@ function personFromRow(r) {
     last_name: nullToEmpty(r.last_name),
     first_name_ar: nullToEmpty(r.first_name_ar),
     last_name_ar: nullToEmpty(r.last_name_ar),
+    maiden_name: nullToEmpty(r.maiden_name),
+    maiden_name_ar: nullToEmpty(r.maiden_name_ar),
     father_id: r.father_id || null,
     mother_id: r.mother_id || null,
     gender: r.gender || 'Male',
@@ -61,6 +63,8 @@ function personToRow(p) {
     last_name: p.last_name || '',
     first_name_ar: p.first_name_ar || '',
     last_name_ar: p.last_name_ar || '',
+    maiden_name: p.maiden_name || '',
+    maiden_name_ar: p.maiden_name_ar || '',
     father_id: p.father_id || null,
     mother_id: p.mother_id || null,
     gender: p.gender === 'Female' ? 'Female' : 'Male',

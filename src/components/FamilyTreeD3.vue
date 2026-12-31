@@ -29,6 +29,7 @@ import { buildFamilyTree } from '../family/buildFamilyTree'
 import TreeContextMenu from '../tree/TreeContextMenu.vue'
 import { createBackdrop } from '../tree/backdrop'
 import { buildPersonCard } from '../tree/personCard'
+import { personDisplayName } from '../family/personForm'
 import { C } from '../tree/palette'
 
 const props = defineProps({
@@ -101,9 +102,11 @@ function openCtx(event, d) {
 
 function ctxAction(action) {
   const id = ctx.value.personId
+  const person = (props.data.people || []).find(p => p.id === id)
   closeCtx()
   if (!id) return
-  if (action === 'addChild') emit('add-child', id)
+  if (action === 'edit' && person) emit('select-person', person, 'pointer')
+  else if (action === 'addChild') emit('add-child', id)
   else if (action === 'addSpouse') emit('add-spouse', id)
   else if (action === 'addParents') emit('add-parents', id)
   else if (action === 'toggleCollapse') emit('toggle-collapse', ctx.value.collapseId || id)
@@ -623,7 +626,7 @@ function onNodeClick(event, d) {
 
 function onNodePointerDown(event, d) {
   if (event.button !== 0) return
-  if (event.target.closest && event.target.closest('.collapse-btn')) return
+  if (event.target.closest?.('.collapse-btn, .card-menu-btn')) return
   event.stopPropagation()
   event.preventDefault()
   const sp = springs.get(d.id)
@@ -954,9 +957,7 @@ function render() {
 }
 
 function personLabel(person) {
-  const english = ((person.first_name || '') + ' ' + (person.last_name || '')).trim()
-  const arabic = ((person.first_name_ar || '') + ' ' + (person.last_name_ar || '')).trim()
-  return english || arabic || 'Unnamed person'
+  return personDisplayName(person)
 }
 </script>
 

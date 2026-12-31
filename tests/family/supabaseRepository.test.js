@@ -70,7 +70,8 @@ function fakeClientWithRealtime(seed) {
 
 const personRow = (id, extra = {}) => ({
   id, national_id: '', first_name: id, last_name: '', first_name_ar: '',
-  last_name_ar: '', father_id: null, mother_id: null, gender: 'Male',
+  last_name_ar: '', maiden_name: '', maiden_name_ar: '',
+  father_id: null, mother_id: null, gender: 'Male',
   birthday: null, religion: '', registration: '', notes: '', photo_url: '',
   ...extra
 })
@@ -78,12 +79,13 @@ const personRow = (id, extra = {}) => ({
 describe('supabaseRepository', () => {
   it('loads and maps rows to app shape', async () => {
     const client = fakeClient({
-      people: [personRow('p1', { birthday: '1940-03-15' })],
+      people: [personRow('p1', { birthday: '1940-03-15', gender: 'Female', maiden_name: 'Haddad' })],
       marriages: [{ id: 'm1', person_a_id: 'p1', person_b_id: 'p2', marriage_date: null, notes: '' }]
     })
     const repo = createSupabaseRepository(client)
     const snap = await repo.load()
     expect(snap.people[0].birthday).toBe('1940-03-15')
+    expect(snap.people[0].maiden_name).toBe('Haddad')
     expect(snap.marriages[0].marriage_date).toBe('')
   })
 
@@ -101,12 +103,14 @@ describe('supabaseRepository', () => {
       })
       const repo = createSupabaseRepository(client)
       const saving = repo.save({
-        people: [{ id: 'p1', first_name: 'A', gender: 'Male', birthday: '', father_id: null, mother_id: null, national_id: '', last_name: '', first_name_ar: '', last_name_ar: '', religion: '', registration: '', notes: '', photo_url: '' }],
+        people: [{ id: 'p1', first_name: 'A', gender: 'Female', birthday: '', father_id: null, mother_id: null, national_id: '', last_name: '', first_name_ar: '', last_name_ar: '', maiden_name: 'Haddad', maiden_name_ar: 'حداد', religion: '', registration: '', notes: '', photo_url: '' }],
         marriages: []
       })
       await vi.runAllTimersAsync()
       await saving
       expect(client.tables.people.map(p => p.id)).toEqual(['p1'])
+      expect(client.tables.people[0].maiden_name).toBe('Haddad')
+      expect(client.tables.people[0].maiden_name_ar).toBe('حداد')
       expect(client.tables.marriages).toEqual([])
     } finally {
       vi.useRealTimers()
@@ -119,7 +123,7 @@ describe('supabaseRepository', () => {
       const client = fakeClient()
       const repo = createSupabaseRepository(client)
       const snap = {
-        people: [{ id: 'p1', first_name: 'A', gender: 'Male', birthday: '', father_id: null, mother_id: null, national_id: '', last_name: '', first_name_ar: '', last_name_ar: '', religion: '', registration: '', notes: '', photo_url: '' }],
+        people: [{ id: 'p1', first_name: 'A', gender: 'Male', birthday: '', father_id: null, mother_id: null, national_id: '', last_name: '', first_name_ar: '', last_name_ar: '', maiden_name: '', maiden_name_ar: '', religion: '', registration: '', notes: '', photo_url: '' }],
         marriages: []
       }
       const s1 = repo.save(snap)

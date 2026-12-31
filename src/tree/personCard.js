@@ -1,5 +1,6 @@
 import * as d3 from 'd3'
 import { avatarPlaceholder } from '../family/avatarPlaceholder'
+import { personDisplayName, personMaidenName } from '../family/personForm'
 import { C } from './palette'
 
 /**
@@ -92,6 +93,9 @@ export function buildPersonCard(g, {
     .text('\u22ef')
   menuButton.append('title').text(d => 'Open actions for ' + personName(d))
   menuButton
+    .on('pointerdown', (event) => {
+      event.stopPropagation()
+    })
     .on('click', (event, d) => {
       event.stopPropagation()
       onOpenMenu(event, d)
@@ -130,9 +134,22 @@ export function buildPersonCard(g, {
       return name.length > 20 ? name.slice(0, 19) + '…' : name
     })
 
+  // Maiden names are optional and only displayed for female records.
+  g.filter(d => Boolean(personMaidenName(d.person)))
+    .append('text')
+    .attr('class', 'maiden-name')
+    .attr('y', -hh + 99)
+    .attr('text-anchor', 'middle')
+    .attr('font-size', '10px')
+    .attr('fill', C.nameAr)
+    .text(d => {
+      const label = 'née ' + personMaidenName(d.person)
+      return label.length > 24 ? label.slice(0, 23) + '…' : label
+    })
+
   // DOB
   g.append('text')
-    .attr('y', -hh + 101)
+    .attr('y', d => -hh + (personMaidenName(d.person) ? 113 : 101))
     .attr('text-anchor', 'middle')
     .attr('font-size', '11px')
     .attr('fill', C.dob)
@@ -165,6 +182,7 @@ export function buildPersonCard(g, {
   // re-select the circle for the click handler (title is a child, not a sibling)
   collapseBtn
     .selectAll('circle.collapse-btn')
+    .on('pointerdown', (event) => event.stopPropagation())
     .on('click', (event, d) => {
       event.stopPropagation()
       onToggleCollapse(d.collapseId)
@@ -193,8 +211,5 @@ export function buildPersonCard(g, {
 }
 
 function personName(d) {
-  const english = ((d.person.first_name || '') + ' ' + (d.person.last_name || '')).trim()
-  if (english) return english
-  const arabic = ((d.person.first_name_ar || '') + ' ' + (d.person.last_name_ar || '')).trim()
-  return arabic || 'Unnamed'
+  return personDisplayName(d.person)
 }
