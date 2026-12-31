@@ -252,6 +252,13 @@ function tickSprings() {
 }
 
 const lerp = (a, b, t) => a + (b - a) * t
+const CHILD_CARD_CLEARANCE = 18
+function familyBarY(parentBottom, childTop, laneDy, inLaw) {
+  const laneY = parentBottom + (childTop - parentBottom) / 2 + (laneDy || 0)
+  return inLaw
+    ? Math.max(parentBottom + 8, Math.min(laneY, childTop - CHILD_CARD_CLEARANCE))
+    : laneY
+}
 // eases a 0..1 blend toward its target; snaps when close so the rAF loop sleeps
 function easeBlend(v, target) {
   const nv = v + (target - v) * 0.25
@@ -301,9 +308,9 @@ function updateLinks() {
       const sk = spanKids.length ? spanKids : kids
       let top = Infinity
       for (const k of sk) top = Math.min(top, k.y - hh * sc(k))
-      // in-law connectors run in their own lane (below the main bar) so the
-      // two never sit on top of each other and read as one overlapped line
-      const midY = py + (top - py) / 2 + (L.laneDy || 0)
+      // In-law bridges stay in the open space above the child cards. The
+      // clamp prevents a larger lane offset from landing on a card border.
+      const midY = familyBarY(py, top, L.laneDy, L.inLaw)
       // bar center from non-dragged kids; with every kid dragged (single
       // child) the trunk just stays vertical under the parents
       let mn = Infinity, mx = -Infinity
@@ -342,7 +349,7 @@ function updateLinks() {
           if (!kids2.length) continue
           let top2 = Infinity
           for (const k of kids2) top2 = Math.min(top2, k.y - hh * sc(k))
-          const barY2 = py2 + (top2 - py2) / 2 + (L2.laneDy || 0)
+          const barY2 = familyBarY(py2, top2, L2.laneDy, L2.inLaw)
           for (const k2 of kids2) {
             if (k2.x > jx1 && k2.x < jx2 && midY > barY2 && midY < k2.y - hh * sc(k2)) jset.add(k2.x)
           }
@@ -394,6 +401,15 @@ function updateLinks() {
               .attr('x1', bbx1).attr('y1', midY)
               .attr('x2', bbx2).attr('y2', midY)
           }
+        } else if (sg.kind === 'jump-overlay') {
+          if (!drawBridge || !jumpXs.length) { sg.el.attr('opacity', 0); continue }
+          sg.el.attr('opacity', 0.9)
+          const r = 7
+          const d = jumpXs
+            .map(jx => 'M ' + (jx - r) + ',' + midY
+              + ' A ' + r + ',' + r + ' 0 0 1 ' + (jx + r) + ',' + midY)
+            .join(' ')
+          sg.el.attr('d', d)
         } else if (sg.kind === 'drop') {
           const k = springs.get(sg.kid)
           if (!k || !k.el) continue
@@ -538,6 +554,9 @@ function renderSpringy(nodes, links, NW, NH, hw, hh, genderColor) {
   buildLiveLinks(nodes, links, hw, hh)
 
   const linkG = zoomG.append('g').attr('class', 'links-layer')
+  const overlayLinkG = zoomG.append('g')
+    .attr('class', 'links-overlay-layer')
+    .attr('pointer-events', 'none')
   linkDraws = []
   const mkLine = (stroke, w, dash) => {
     const l = linkG.append('line')
@@ -561,6 +580,13 @@ function renderSpringy(nodes, links, NW, NH, hw, hh, genderColor) {
             .attr('stroke', C.link).attr('stroke-width', 2).attr('opacity', 0.9)
         : mkLine(C.link, 2)
       segs.push({ el: barEl, kind: 'bar' })
+      if (L.inLaw) {
+        segs.push({
+          el: overlayLinkG.append('path').attr('fill', 'none')
+            .attr('stroke', C.link).attr('stroke-width', 2).attr('opacity', 0),
+          kind: 'jump-overlay'
+        })
+      }
       for (const kid of L.kids) segs.push({ el: mkLine(C.link, 2), kind: 'drop', kid })
       linkDraws.push({ L, segs })
     }
@@ -598,6 +624,7 @@ function renderSpringy(nodes, links, NW, NH, hw, hh, genderColor) {
     const sp = springs.get(d.id)
     if (sp) { sp.el = this; applyTransform(sp) }
   })
+  overlayLinkG.raise()
 
   // ghosts of just-removed nodes, shrinking out of the tree
   const ghostG = zoomG.append('g').attr('class', 'ghosts-layer').attr('pointer-events', 'none')
@@ -842,6 +869,9 @@ function render() {
 
   // draw links
   const linkG = zoomG.append('g').attr('class', 'links-layer')
+  const overlayLinkG = zoomG.append('g')
+    .attr('class', 'links-overlay-layer')
+    .attr('pointer-events', 'none')
   links.forEach(link => {
     if (link.type === 'marriage') {
       linkG.append('line')
@@ -852,8 +882,8 @@ function render() {
         .attr('opacity', 0.9)
     } else if (link.type === 'family') {
       const { parentX, parentY, coupleY, children } = link
-      // in-law lane: keep the connector off the primary parents' bar
-      const midY = parentY + (children[0].y - parentY) / 2 + (link.laneDy || 0)
+      // Keep in-law connectors in the clear lane above the child cards.
+      const midY = familyBarY(parentY, children[0].y, link.laneDy, link.inLaw)
 
       // if couple: draw connector from couple midpoint down through the card gap
       if (coupleY != null) {
@@ -882,7 +912,7 @@ function render() {
           for (const o of links) {
             if (o === link || o.type !== 'family') continue
             const opy = o.parentY
-            const obarY = opy + (o.children[0].y - opy) / 2 + (o.laneDy || 0)
+            const obarY = familyBarY(opy, o.children[0].y, o.laneDy, o.inLaw)
             for (const oc of o.children) {
               if (oc.x > bbx1 && oc.x < bbx2 && midY > obarY && midY < oc.y) jset.add(oc.x)
             }
@@ -900,6 +930,11 @@ function render() {
           d += ' H ' + bbx2
           linkG.append('path')
             .attr('d', d).attr('fill', 'none')
+            .attr('stroke', C.link).attr('stroke-width', 2).attr('opacity', 0.85)
+          overlayLinkG.append('path')
+            .attr('d', jumps.map(jx => 'M ' + (jx - r) + ',' + midY
+              + ' A ' + r + ',' + r + ' 0 0 1 ' + (jx + r) + ',' + midY).join(' '))
+            .attr('fill', 'none')
             .attr('stroke', C.link).attr('stroke-width', 2).attr('opacity', 0.85)
         } else {
           linkG.append('line')
@@ -946,6 +981,7 @@ function render() {
     .on('contextmenu', (event, d) => openCtx(event, d))
 
   buildPersonCard(groups, cardOpts(NW, NH, hw, hh, genderColor))
+  overlayLinkG.raise()
 
   } // end static render path (springy path returns via renderSpringy above)
 
