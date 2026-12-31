@@ -6,9 +6,10 @@
 2. **Authentication → Providers → Google**: enable, add client ID/secret
    (Google Cloud console → OAuth client, authorized redirect =
    `https://<project-ref>.supabase.co/auth/v1/callback`).
-3. **Authentication → URL Configuration**: Site URL = your Pages URL
-   (`https://<owner>.github.io/Karam-Family-tree/`), plus `http://localhost:5173`
-   for dev.
+3. **Authentication → URL Configuration**: set Site URL to your Pages URL
+   (`https://www.ebrahimkaram.com/Karam-Family-tree/`) and add both that URL
+   and `http://localhost:5173/` to Redirect URLs. Remove stale redirect URLs
+   such as `http://localhost:3000/`.
 4. **Database → Publications**: add `people` and `marriages` to
    `supabase_realtime`.
 

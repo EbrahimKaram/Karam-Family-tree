@@ -25,6 +25,16 @@ const canView = computed(() =>
 )
 const isSignedIn = computed(() => mode.value === 'local' || !!user.value)
 
+export function getOAuthRedirectUrl(
+  pageUrl = window.location.href,
+  baseUrl = import.meta.env.BASE_URL || '/'
+) {
+  const redirectUrl = new URL(baseUrl, pageUrl)
+  redirectUrl.search = ''
+  redirectUrl.hash = ''
+  return redirectUrl.href
+}
+
 async function refreshRole() {
   const client = getSupabaseClient()
   if (!client || !user.value) {
@@ -69,7 +79,7 @@ async function signInWithGoogle() {
   const client = getSupabaseClient()
   if (!client) return
   authError.value = ''
-  const redirectTo = window.location.origin + (import.meta.env.BASE_URL || '/')
+  const redirectTo = getOAuthRedirectUrl()
   const { error } = await client.auth.signInWithOAuth({
     provider: 'google',
     options: { redirectTo }

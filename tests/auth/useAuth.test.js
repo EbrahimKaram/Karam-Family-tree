@@ -1,8 +1,17 @@
 import { describe, it, expect, vi } from 'vitest'
-import { useAuth } from '../../src/auth/useAuth'
+import { getOAuthRedirectUrl, useAuth } from '../../src/auth/useAuth'
 import { isSupabaseConfigured } from '../../src/config/env'
 
 describe('useAuth (local mode — no Supabase credentials in test env)', () => {
+  it('keeps OAuth redirects within the deployed project path', () => {
+    expect(
+      getOAuthRedirectUrl(
+        'https://www.ebrahimkaram.com/Karam-Family-tree/?query=value#access_token=secret',
+        './'
+      )
+    ).toBe('https://www.ebrahimkaram.com/Karam-Family-tree/')
+  })
+
   it('runs unconfigured without credentials', () => {
     expect(isSupabaseConfigured()).toBe(false)
   })

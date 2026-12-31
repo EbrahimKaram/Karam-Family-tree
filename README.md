@@ -47,14 +47,16 @@ One-time setup (a repo admin does this once):
 1. Go to **Settings → Pages**.
 2. Under **Build and deployment → Source**, choose **GitHub Actions**.
 3. Push to `main` — the site goes live at
-   `https://<owner>.github.io/Karam-Family-tree/`.
+   `https://www.ebrahimkaram.com/Karam-Family-tree/`.
 
 > Note: GitHub Pages on a **private** repository requires a paid GitHub plan
 > (Pro / Team / Enterprise). On a free account, either make the repo public or
 > upgrade — otherwise the deploy step will fail on billing.
 
 The Vite config uses `base: './'` so the built app works under the
-`/Karam-Family-tree/` sub-path with no extra configuration.
+`/Karam-Family-tree/` sub-path with no extra configuration. If Supabase is
+enabled, this exact custom-domain URL must also be allowed in **Authentication →
+URL Configuration**.
 
 ## Data
 
