@@ -65,6 +65,73 @@ describe('buildFamilyTree', () => {
     expect(shut.nodes.length).toBe(2)
   })
 
+  it('grows both spouses uniformly when descendants collapse', () => {
+    const people = [
+      person('dad'),
+      person('mom', { gender: 'Female' }),
+      person('kid', { father_id: 'dad', mother_id: 'mom' }),
+      person('grandkid', { father_id: 'kid' })
+    ]
+    const marriages = [marriage('m1', 'dad', 'mom')]
+    const open = buildFamilyTree(people, marriages, new Set())
+    for (const n of open.nodes) {
+      expect(n.hiddenCount).toBe(0)
+      expect(n.collapseScale).toBe(1.0)
+    }
+    const dadUnit = open.nodes.find(n => n.id === 'dad')
+    const shut = buildFamilyTree(people, marriages, new Set([dadUnit.collapseId]))
+    const dad = shut.nodes.find(n => n.id === 'dad')
+    const mom = shut.nodes.find(n => n.id === 'mom')
+    // kid + grandkid absorbed
+    expect(dad.hiddenCount).toBe(2)
+    expect(mom.hiddenCount).toBe(2)
+    // father and mother side share the same growth
+    expect(mom.collapseScale).toBe(dad.collapseScale)
+    expect(dad.collapseScale).toBeGreaterThan(1.0)
+    // badge renders at dad.x + offset * scale (inside the scaled <g>) —
+    // it must land on the couple midpoint, not drift under the spouse
+    const badgeGlobalX = dad.x + dad.collapseIndicatorOffsetX * dad.collapseScale
+    expect(badgeGlobalX).toBeCloseTo((dad.x + mom.x) / 2, 5)
+  })
+
+  it('keeps grown spouse cards from overlapping (couple gap preserved)', () => {
+    const people = [
+      person('dad'),
+      person('mom', { gender: 'Female' }),
+      person('kid', { father_id: 'dad', mother_id: 'mom' }),
+      person('grandkid', { father_id: 'kid' })
+    ]
+    const marriages = [marriage('m1', 'dad', 'mom')]
+    const open = buildFamilyTree(people, marriages, new Set())
+    const dadUnit = open.nodes.find(n => n.id === 'dad')
+    const shut = buildFamilyTree(people, marriages, new Set([dadUnit.collapseId]))
+    const dad = shut.nodes.find(n => n.id === 'dad')
+    const mom = shut.nodes.find(n => n.id === 'mom')
+    // inner gap between the scaled card edges must stay ≈ COUPLE_GAP (50)
+    const innerGap = Math.abs(mom.x - dad.x) - 80 * dad.collapseScale - 80 * mom.collapseScale
+    expect(innerGap).toBeCloseTo(50, 0)
+  })
+
+  it('keeps vertical gap constant when a child card is grown', () => {
+    // parent open, child collapsed (absorbs grandkid) → child row drops so
+    // the parent-bottom → child-top gap stays LEVEL_H - 2*hh = 80
+    const people = [
+      person('dad'),
+      person('mom', { gender: 'Female' }),
+      person('kid', { father_id: 'dad', mother_id: 'mom' }),
+      person('grandkid', { father_id: 'kid' })
+    ]
+    const marriages = [marriage('m1', 'dad', 'mom')]
+    const open = buildFamilyTree(people, marriages, new Set())
+    const kidUnit = open.nodes.find(n => n.id === 'kid')
+    const r = buildFamilyTree(people, marriages, new Set([kidUnit.collapseId]))
+    const dad = r.nodes.find(n => n.id === 'dad')
+    const kid = r.nodes.find(n => n.id === 'kid')
+    expect(kid.collapseScale).toBeGreaterThan(1.0)
+    const gap = (kid.y - 60 * kid.collapseScale) - (dad.y + 60 * dad.collapseScale)
+    expect(gap).toBeCloseTo(80, 0)
+  })
+
   it('renders only the first concurrent marriage (single-spouse model)', () => {
     // A person with two live marriages: the layout pairs the first one;
     // the second marriage gets no link. The composable guards prevent

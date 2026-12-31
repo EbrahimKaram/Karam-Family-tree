@@ -2,10 +2,23 @@
   <div class="tree-container" ref="containerRef">
     <canvas ref="starsRef" class="stars" aria-hidden="true"></canvas>
     <div class="calligraphy-bg" aria-hidden="true">كرم</div>
-    <svg ref="svgRef"></svg>
-    <div class="hint">Drag a card to play &middot; Click to select &middot; Right-click for actions &middot; Scroll to zoom</div>
+    <svg ref="svgRef" role="group" aria-label="Interactive Karam family tree" aria-describedby="tree-instructions"></svg>
+    <div v-if="!data.people?.length" class="empty-tree">
+      <strong>No family members yet</strong>
+      <span>Use Add Person to start your tree.</span>
+    </div>
+    <div id="tree-instructions" class="hint">
+      <span class="desktop-hint">Drag a card to play &middot; Click to select &middot; Use &hellip; for actions &middot; Scroll to zoom</span>
+      <span class="mobile-hint">Tap a person to edit &middot; Pinch or use controls to zoom</span>
+    </div>
 
-    <TreeContextMenu :menu="ctx" @action="ctxAction" />
+    <div class="tree-controls" role="group" aria-label="Tree view controls">
+      <button type="button" aria-label="Zoom in" title="Zoom in" @click="zoomBy(1.25)">+</button>
+      <button type="button" aria-label="Zoom out" title="Zoom out" @click="zoomBy(0.8)">&minus;</button>
+      <button type="button" aria-label="Fit family tree to screen" title="Fit tree to screen" @click="centerTree">Fit</button>
+    </div>
+
+    <TreeContextMenu :menu="ctx" @action="ctxAction" @close="closeCtx(true)" />
   </div>
 </template>
 
@@ -46,10 +59,14 @@ const svgRef = ref(null)
 const starsRef = ref(null)
 
 const ctx = ref({ visible: false, x: 0, y: 0, personId: null, collapseId: null, hasChildren: false, isCollapsed: false, canRemoveMarriage: false, singleMarriageId: null, hasParents: false, hasSpouse: false })
+let ctxTrigger = null
 
-function closeCtx() { ctx.value.visible = false }
+function closeCtx(restoreFocus = false) {
+  ctx.value.visible = false
+  if (restoreFocus === true && ctxTrigger?.isConnected) ctxTrigger.focus()
+}
 
-function onKeyDown(e) { if (e.key === 'Escape') closeCtx() }
+function onKeyDown(e) { if (e.key === 'Escape') closeCtx(true) }
 
 // Single place that builds the right-click menu state, so the springy and
 // static render paths can't drift apart. Guard flags (hasSpouse/hasParents)
@@ -59,14 +76,18 @@ function openCtx(event, d) {
   event.stopPropagation()
   if (!props.editable) return
   const rect = containerRef.value.getBoundingClientRect()
+  const targetRect = event.currentTarget?.getBoundingClientRect?.()
+  ctxTrigger = event.currentTarget
+  const clientX = event.clientX || (targetRect ? targetRect.left + targetRect.width / 2 : rect.left)
+  const clientY = event.clientY || (targetRect ? targetRect.top + targetRect.height : rect.top)
   const personMarriages = (props.data.marriages || []).filter(
     m => m.person_a_id === d.id || m.person_b_id === d.id
   )
   const person = (props.data.people || []).find(p => p.id === d.id)
   ctx.value = {
     visible: true,
-    x: event.clientX - rect.left + 4,
-    y: event.clientY - rect.top + 4,
+    x: Math.max(8, Math.min(clientX - rect.left + 4, rect.width - 180)),
+    y: Math.max(8, Math.min(clientY - rect.top + 4, rect.height - 260)),
     personId: d.id,
     collapseId: d.collapseId,
     hasChildren: d.hasChildren,
@@ -86,14 +107,10 @@ function ctxAction(action) {
   else if (action === 'addSpouse') emit('add-spouse', id)
   else if (action === 'addParents') emit('add-parents', id)
   else if (action === 'toggleCollapse') emit('toggle-collapse', ctx.value.collapseId || id)
-  else if (action === 'removeMarriage') {
-    if (ctx.value.singleMarriageId && confirm('Remove this marriage? The children will stay linked to their parents.')) {
-      emit('remove-marriage', ctx.value.singleMarriageId)
-    }
+  else if (action === 'removeMarriage' && ctx.value.singleMarriageId) {
+    emit('remove-marriage', ctx.value.singleMarriageId)
   }
-  else if (action === 'delete') {
-    if (confirm('Delete this person?')) emit('delete-person', id)
-  }
+  else if (action === 'delete') emit('delete-person', id)
 }
 
 let svg, defs, zoomG, zoomBehavior
@@ -103,6 +120,8 @@ const backdrop = createBackdrop()
 
 function onResize() {
   backdrop.resize()
+  clearTimeout(resizeTimer)
+  resizeTimer = setTimeout(centerTree, 140)
 }
 
 // Person cards live in tree/personCard.js — cardOpts() binds this render's
@@ -112,7 +131,9 @@ function cardOpts(NW, NH, hw, hh, genderColor) {
     NW, NH, hw, hh, genderColor,
     defs,
     selectedPersonId: props.selectedPersonId,
-    onToggleCollapse: (id) => emit('toggle-collapse', id)
+    onToggleCollapse: (id) => emit('toggle-collapse', id),
+    onOpenMenu: openCtx,
+    editable: props.editable
   }
 }
 
@@ -126,7 +147,7 @@ function cardOpts(NW, NH, hw, hh, genderColor) {
 // sleeps once everything has settled.
 const REDUCED = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-const springs = new Map() // id -> {x,y,vx,vy,tx,ty,hx,hy,s,vs,ts,hold,dead,el,d}
+const springs = new Map() // id -> {x,y,vx,vy,tx,ty,hx,hy,s,vs,ts,baseS,mult,hold,dead,el,d}
 const ghosts = new Map()  // id -> spring of a removed node, shrinking out
 let liveLinks = []        // link descriptors referencing node ids
 let linkDraws = []        // { L, segs: [{el, kind, kid}] } live SVG segments
@@ -138,21 +159,45 @@ let dragD = null
 let dragMoved = false
 let dragSX = 0
 let dragSY = 0
+let suppressClickForId = null
+let resizeTimer = 0
 
 // ── single vs double click ────────────────────────────────────────────
 // A double-click fires two single-click selects before the dblclick event,
 // which popped the edit panel on every expand/collapse. So single-click
 // select is delayed; a dblclick cancels the pending select.
 let pendingSelectTimer = 0
-function scheduleSelect(person) {
+function scheduleSelect(person, source = 'pointer') {
   cancelPendingSelect()
   pendingSelectTimer = setTimeout(() => {
     pendingSelectTimer = 0
-    emit('select-person', person)
+    emit('select-person', person, source)
   }, 260)
 }
 function cancelPendingSelect() {
   if (pendingSelectTimer) { clearTimeout(pendingSelectTimer); pendingSelectTimer = 0 }
+}
+
+function onNodeKeyDown(event, d) {
+  if (event.target !== event.currentTarget) return
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    event.stopPropagation()
+    emit('select-person', d.person, 'keyboard')
+  } else if ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu') {
+    openCtx(event, d)
+  } else if ((event.key === 'c' || event.key === 'C') && d.hasChildren) {
+    event.preventDefault()
+    emit('toggle-collapse', d.collapseId)
+  }
+}
+
+// CodeFlower-style collapse growth: persistent per-card base scale derived
+// from the node's hidden descendant count. Both spouses in a couple carry
+// identical values so father + mother cards grow/shrink together.
+// Transient effects (hover/drag/focus) multiply on top via sp.mult.
+function baseScaleFor(n) {
+  return n?.collapseScale ?? 1
 }
 
 function applyTransform(sp) {
@@ -213,6 +258,9 @@ function easeBlend(v, target) {
 function updateLinks() {
   const hw = linkHW
   const hh = linkHH
+  // live half-sizes: links ride the cards' current (animated) scale so
+  // edges never sink inside a grown card mid-bloom
+  const sc = sp => Math.max(0.001, sp.s || 1)
   const dragged = dragD ? dragD.id : null
   for (const draw of linkDraws) {
     const L = draw.L
@@ -229,14 +277,14 @@ function updateLinks() {
       sg.str = easeBlend(sg.str, (dragged && (L.a === dragged || L.b === dragged)) ? 1 : 0)
       const t = sg.str
       sg.el
-        .attr('x1', lerp(l.x + hw, l.x, t)).attr('y1', lerp(y, l.y, t))
-        .attr('x2', lerp(r.x - hw, r.x, t)).attr('y2', lerp(y, r.y, t))
+        .attr('x1', lerp(l.x + hw * sc(l), l.x, t)).attr('y1', lerp(y, l.y, t))
+        .attr('x2', lerp(r.x - hw * sc(r), r.x, t)).attr('y2', lerp(y, r.y, t))
     } else {
       const p = springs.get(L.p)
       if (!p || !p.el) continue
       const s = L.s ? springs.get(L.s) : null
       const px = (s && s.el) ? (p.x + s.x) / 2 : p.x
-      const py = p.y + hh
+      const py = p.y + hh * sc(p)
       const kids = []
       for (const k of L.kids) {
         const ks = springs.get(k)
@@ -249,7 +297,7 @@ function updateLinks() {
       const spanKids = (dragged ? kids.filter(k => k.id !== dragged) : kids)
       const sk = spanKids.length ? spanKids : kids
       let top = Infinity
-      for (const k of sk) top = Math.min(top, k.y - hh)
+      for (const k of sk) top = Math.min(top, k.y - hh * sc(k))
       // in-law connectors run in their own lane (below the main bar) so the
       // two never sit on top of each other and read as one overlapped line
       const midY = py + (top - py) / 2 + (L.laneDy || 0)
@@ -285,15 +333,15 @@ function updateLinks() {
           if (!p2 || !p2.el) continue
           const s2 = L2.s ? springs.get(L2.s) : null
           const px2 = (s2 && s2.el) ? (p2.x + s2.x) / 2 : p2.x
-          const py2 = p2.y + hh
+          const py2 = p2.y + hh * sc(p2)
           const kids2 = []
           for (const k of L2.kids) { const ks = springs.get(k); if (ks && ks.el) kids2.push(ks) }
           if (!kids2.length) continue
           let top2 = Infinity
-          for (const k of kids2) top2 = Math.min(top2, k.y - hh)
+          for (const k of kids2) top2 = Math.min(top2, k.y - hh * sc(k))
           const barY2 = py2 + (top2 - py2) / 2 + (L2.laneDy || 0)
           for (const k2 of kids2) {
-            if (k2.x > jx1 && k2.x < jx2 && midY > barY2 && midY < k2.y - hh) jset.add(k2.x)
+            if (k2.x > jx1 && k2.x < jx2 && midY > barY2 && midY < k2.y - hh * sc(k2)) jset.add(k2.x)
           }
           if (px2 > jx1 && px2 < jx2 && midY > py2 && midY < barY2) jset.add(px2)
         }
@@ -350,7 +398,7 @@ function updateLinks() {
           const t = sg.str
           // straight: card center -> trunk top; elbow: vertical drop off the bar
           sg.el.attr('x1', k.x).attr('y1', lerp(midY, k.y, t))
-            .attr('x2', lerp(k.x, px, t)).attr('y2', lerp(k.y - hh, py, t))
+            .attr('x2', lerp(k.x, px, t)).attr('y2', lerp(k.y - hh * sc(k), py, t))
         }
       }
     }
@@ -373,13 +421,17 @@ function reconcileSprings(nodes) {
   for (const id of [...ghosts.keys()]) {
     if (nodeIds.has(id)) {
       const sp = springs.get(id)
+      const n = nodes.find(n => n.id === id)
       sp.dead = false
-      sp.ts = 1
+      sp.baseS = baseScaleFor(n || sp.d)
+      sp.mult = 1
+      sp.ts = sp.baseS
       ghosts.delete(id)
     }
   }
   const firstBloom = isFirstRender && springs.size === 0
   for (const n of nodes) {
+    const baseS = baseScaleFor(n)
     let sp = springs.get(n.id)
     if (!sp) {
       // new cards bloom from their parent's spot when expanding, else in place
@@ -390,7 +442,8 @@ function reconcileSprings(nodes) {
         id: n.id, d: n,
         x: sx, y: sy, vx: 0, vy: 0,
         tx: n.x, ty: n.y, hx: n.x, hy: n.y,
-        s: 0.01, vs: 0, ts: 1,
+        s: 0.01, vs: 0, ts: baseS,
+        baseS, mult: 1,
         hold: firstBloom ? 6 + Math.round(n.y / 200) * 5 : 0,
         dead: false, el: null
       })
@@ -399,6 +452,11 @@ function reconcileSprings(nodes) {
       sp.hx = n.x
       sp.hy = n.y
       if (!dragD || dragD.id !== n.id) { sp.tx = n.x; sp.ty = n.y }
+      // collapse / expand: retarget the persistent base
+      // scale so the card grows (absorb) or shrinks (release) elastically.
+      // Preserve any active transient multiplier (hover/drag/focus).
+      sp.baseS = baseS
+      if (!sp.dead) sp.ts = sp.baseS * (sp.mult || 1)
     }
   }
 }
@@ -426,24 +484,39 @@ function buildLiveLinks(nodes, links, hw, hh) {
     marriedTo.set(L.a, L.b)
     marriedTo.set(L.b, L.a)
   }
-  // family connectors: re-derive the layout's geometry but id-referenced,
-  // so every segment tracks the springs instead of frozen coordinates
+  // family connectors: id-referenced (pId/sId/kidIds ship straight from
+  // the layout, so scaled couple separations can't break the mapping),
+  // with a coordinate fallback for any legacy link shape
   const centerToId = new Map(nodes.map(n => [(n.x + ',' + n.y), n.id]))
   for (const link of links) {
     if (link.type !== 'family') continue
-    const cy = link.parentY - hh
-    let p = centerToId.get(link.parentX + ',' + cy)
-    // married unit: parentX is the couple midpoint, so fall back to the
-    // primary card center (NODE_W/2 + COUPLE_GAP/2 to its left)
-    if (!p) p = centerToId.get((link.parentX - hw - 25) + ',' + cy)
-    if (!p) continue
-    const kids = []
-    for (const c of link.children) {
-      const id = centerToId.get(c.x + ',' + (c.y + hh))
-      if (id) kids.push(id)
+    let p = (link.pId && nodeIds.has(link.pId)) ? link.pId : null
+    if (!p) {
+      const cy = link.parentY - hh
+      p = centerToId.get(link.parentX + ',' + cy)
+      // married unit: parentX is the couple midpoint, so fall back to the
+      // primary card center (NODE_W/2 + COUPLE_GAP/2 to its left)
+      if (!p) p = centerToId.get((link.parentX - hw - 25) + ',' + cy)
+      if (!p) continue
+    }
+    let kids = []
+    if (Array.isArray(link.kidIds) && link.kidIds.length) {
+      kids = link.kidIds.filter(id => nodeIds.has(id))
+    } else {
+      for (const c of link.children) {
+        const id = centerToId.get(c.x + ',' + (c.y + hh))
+        if (id) kids.push(id)
+        else {
+          // scaled child: top edge sits at childY - hh*s, so retry across scales
+          for (const n of nodes) {
+            const s = n.collapseScale || 1
+            if (Math.abs(n.x - c.x) < 0.01 && Math.abs((n.y - hh * s) - c.y) < 0.01) { kids.push(n.id); break }
+          }
+        }
+      }
     }
     if (!kids.length) continue
-    const s = marriedTo.get(p) || null
+    const s = (link.sId && nodeIds.has(link.sId)) ? link.sId : (marriedTo.get(p) || null)
     // in-law connectors run in their own lane (below the main family bar)
     // so they never overlap the primary parents' bar, and hop over any
     // unrelated line they cross instead of touching it
@@ -497,11 +570,16 @@ function renderSpringy(nodes, links, NW, NH, hw, hh, genderColor) {
     .enter()
     .append('g')
     .attr('class', d => 'node' + (d.id === props.selectedPersonId ? ' selected' : ''))
+    .attr('role', 'button')
+    .attr('tabindex', 0)
+    .attr('aria-label', d => 'Select ' + personLabel(d.person) + '. Press Enter to edit and C to expand or collapse descendants.')
+    .attr('aria-pressed', d => d.id === props.selectedPersonId ? 'true' : 'false')
     .style('cursor', 'grab')
     .on('pointerdown', onNodePointerDown)
+    .on('keydown', onNodeKeyDown)
+    .on('focus', (event, d) => hoverScale(d.id, 1.07))
+    .on('blur', (event, d) => hoverScale(d.id, 1))
     .on('dblclick', (event, d) => {
-      // double-click expands/collapses descendants (zoom-on-double-click is disabled)
-      // and must NOT open the edit panel: cancel the pending single-click select
       event.stopPropagation()
       event.preventDefault()
       cancelPendingSelect()
@@ -509,6 +587,7 @@ function renderSpringy(nodes, links, NW, NH, hw, hh, genderColor) {
     })
     .on('pointerenter', (event, d) => hoverScale(d.id, 1.07))
     .on('pointerleave', (event, d) => hoverScale(d.id, 1))
+    .on('click', onNodeClick)
     .on('contextmenu', (event, d) => openCtx(event, d))
 
   groups.each(function (d) {
@@ -530,6 +609,16 @@ function renderSpringy(nodes, links, NW, NH, hw, hh, genderColor) {
 
   updateLinks()
   wakeTick()
+}
+
+function onNodeClick(event, d) {
+  event.stopPropagation()
+  if (suppressClickForId === d.id) {
+    suppressClickForId = null
+    return
+  }
+  if (event.target.closest?.('.collapse-btn, .card-menu-btn')) return
+  scheduleSelect(d.person, 'pointer')
 }
 
 function onNodePointerDown(event, d) {
@@ -594,16 +683,20 @@ function onNodePointerUp(event) {
   if (sp && !sp.dead) {
     if (sp.el) sp.el.style.cursor = ''
     if (wasDrag) {
-      // let go: spring home with a little release pop
+      // let go: spring home with a little release pop on top of the
+      // persistent collapse base scale
       sp.tx = sp.hx
       sp.ty = sp.hy
-      sp.ts = 1.06
+      sp.mult = 1.06
+      sp.ts = (sp.baseS || 1) * sp.mult
       setTimeout(() => {
         const s2 = springs.get(d.id)
-        if (s2 && !s2.dead) { s2.ts = 1; wakeTick() }
+        if (s2 && !s2.dead) { s2.mult = 1; s2.ts = s2.baseS || 1; wakeTick() }
       }, 160)
-    } else if (!(event.target.closest && event.target.closest('.collapse-btn'))) {
-      scheduleSelect(d.person)
+      suppressClickForId = d.id
+      setTimeout(() => {
+        if (suppressClickForId === d.id) suppressClickForId = null
+      }, 300)
     }
   }
   wakeTick()
@@ -612,18 +705,19 @@ function onNodePointerUp(event) {
 function hoverScale(id, v) {
   if (dragD && dragD.id === id) return
   const sp = springs.get(id)
-  if (sp && !sp.dead) { sp.ts = v; wakeTick() }
+  if (sp && !sp.dead) { sp.mult = v; sp.ts = (sp.baseS || 1) * v; wakeTick() }
 }
 
 function pulseFocus(id) {
   if (REDUCED || !id) return
   const sp = springs.get(id)
   if (sp && !sp.dead) {
-    sp.ts = 1.35
+    sp.mult = 1.35
+    sp.ts = (sp.baseS || 1) * sp.mult
     wakeTick()
     setTimeout(() => {
       const s2 = springs.get(id)
-      if (s2 && !s2.dead) { s2.ts = 1; wakeTick() }
+      if (s2 && !s2.dead) { s2.mult = 1; s2.ts = s2.baseS || 1; wakeTick() }
     }, 550)
   }
 }
@@ -641,6 +735,13 @@ function centerTree() {
     const ty = vh / 2 - (bbox.y + bbox.height / 2) * scale
     svg.call(zoomBehavior.transform, d3.zoomIdentity.translate(tx, ty).scale(scale))
   })
+}
+
+function zoomBy(factor) {
+  if (!svg || !zoomBehavior) return
+  svg.transition()
+    .duration(180)
+    .call(zoomBehavior.scaleBy, factor)
 }
 
 function focusPerson(id) {
@@ -677,7 +778,14 @@ onMounted(() => {
   defs = svg.append('defs')
   addShadowFilter(defs)
   zoomG = svg.append('g')
-  zoomBehavior = d3.zoom().scaleExtent([0.1, 4]).on('zoom', e => zoomG.attr('transform', e.transform))
+  zoomBehavior = d3.zoom()
+    .extent(() => {
+      const width = svgRef.value?.clientWidth || 1
+      const height = svgRef.value?.clientHeight || 1
+      return [[0, 0], [width, height]]
+    })
+    .scaleExtent([0.1, 4])
+    .on('zoom', e => zoomG.attr('transform', e.transform))
   svg.call(zoomBehavior)
   // double-click is expand/collapse on a node, not zoom
   svg.on('dblclick.zoom', null)
@@ -693,6 +801,7 @@ onBeforeUnmount(() => {
   backdrop.destroy()
   cancelAnimationFrame(tickRAF)
   cancelPendingSelect()
+  clearTimeout(resizeTimer)
   window.removeEventListener('click', closeCtx)
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('resize', onResize)
@@ -814,15 +923,18 @@ function render() {
     .enter()
     .append('g')
     .attr('class', d => 'node' + (d.id === props.selectedPersonId ? ' selected' : ''))
-    .attr('transform', d => 'translate(' + d.x + ',' + d.y + ')')
-    .style('cursor', 'pointer')
-    .on('click', (event, d) => {
-      event.stopPropagation()
-      scheduleSelect(d.person)
+    .attr('role', 'button')
+    .attr('tabindex', 0)
+    .attr('aria-label', d => 'Select ' + personLabel(d.person) + '. Press Enter to edit and C to expand or collapse descendants.')
+    .attr('aria-pressed', d => d.id === props.selectedPersonId ? 'true' : 'false')
+    .attr('transform', d => {
+      const b = baseScaleFor(d)
+      return 'translate(' + d.x + ',' + d.y + ')' + (b !== 1 ? ' scale(' + b.toFixed(3) + ')' : '')
     })
+    .style('cursor', 'pointer')
+    .on('keydown', onNodeKeyDown)
+    .on('click', onNodeClick)
     .on('dblclick', (event, d) => {
-      // double-click expands/collapses descendants (zoom-on-double-click is disabled)
-      // and must NOT open the edit panel: cancel the pending single-click select
       event.stopPropagation()
       event.preventDefault()
       cancelPendingSelect()
@@ -839,6 +951,12 @@ function render() {
     isFirstRender = false
     centerTree()
   }
+}
+
+function personLabel(person) {
+  const english = ((person.first_name || '') + ' ' + (person.last_name || '')).trim()
+  const arabic = ((person.first_name_ar || '') + ' ' + (person.last_name_ar || '')).trim()
+  return english || arabic || 'Unnamed person'
 }
 </script>
 
@@ -902,6 +1020,79 @@ function render() {
   pointer-events: none;
   z-index: 5;
 }
+.mobile-hint {
+  display: none;
+}
+.tree-controls {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  display: flex;
+  gap: 6px;
+  z-index: 8;
+  padding: 5px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: rgba(10, 17, 32, 0.88);
+  backdrop-filter: blur(10px);
+}
+.tree-controls button {
+  min-width: 38px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--ink);
+  background: rgba(13, 22, 40, 0.9);
+  font: 600 15px var(--font-ui);
+  cursor: pointer;
+}
+.tree-controls button:hover {
+  background: #16233b;
+  border-color: #3b4f7d;
+}
+.tree-controls button:focus-visible {
+  outline: 3px solid rgba(90, 169, 255, 0.55);
+  outline-offset: 2px;
+}
+.empty-tree {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  z-index: 3;
+  color: var(--ink2);
+  pointer-events: none;
+}
+.empty-tree strong {
+  color: var(--ink);
+  font: 600 18px var(--font-display);
+}
+@media (max-width: 600px) {
+  .hint {
+    top: 8px;
+    left: 8px;
+    max-width: calc(100% - 16px);
+    font-size: 11px;
+  }
+  .desktop-hint {
+    display: none;
+  }
+  .mobile-hint {
+    display: inline;
+  }
+  .tree-controls {
+    right: 10px;
+    bottom: max(10px, env(safe-area-inset-bottom));
+  }
+  .tree-controls button {
+    min-width: 44px;
+    height: 42px;
+  }
+}
 /* context menu lives in tree/TreeContextMenu.vue */
 </style>
 
@@ -913,6 +1104,13 @@ function render() {
 .nodes-layer .node:hover .card {
   stroke: #5aa9ff;
 }
+.nodes-layer .node:focus {
+  outline: none;
+}
+.nodes-layer .node:focus > .card {
+  stroke: #8fc6ff;
+  stroke-width: 3;
+}
 .nodes-layer .node.selected {
   filter: drop-shadow(0 0 14px rgba(245, 165, 36, 0.45));
 }
@@ -923,5 +1121,20 @@ function render() {
 .ghosts-layer .node text {
   user-select: none;
   pointer-events: none;
+}
+.nodes-layer .card-menu-btn {
+  cursor: pointer;
+}
+.nodes-layer .card-menu-btn:focus {
+  outline: none;
+}
+.nodes-layer .card-menu-btn:focus circle {
+  stroke: #8fc6ff;
+  stroke-width: 3;
+}
+.nodes-layer .collapse-btn:focus {
+  outline: none;
+  stroke: #8fc6ff;
+  stroke-width: 3;
 }
 </style>

@@ -1,3 +1,4 @@
+import { ref } from 'vue'
 import { describe, it, expect, beforeEach } from 'vitest'
 import { useFamilyTree } from '../../src/family/useFamilyTree'
 import { localRepository } from '../../src/family/localRepository'
@@ -33,8 +34,8 @@ const t = useFamilyTree()
 
 beforeEach(async () => {
   localStorage.clear()
-  useFamilyTree({ repository: localRepository })
   t.canEdit.value = true
+  useFamilyTree({ repository: localRepository, canEdit: t.canEdit })
   await t.loadData()
 })
 
@@ -58,6 +59,15 @@ describe('repository injection', () => {
     expect(repo.saves).toBe(before + 1)
     const stored = await repo.load()
     expect(stored.people.some(p => p.first_name === 'Persisted')).toBe(true)
+  })
+
+  it('does not seed an empty remote repository for a read-only user', async () => {
+    const repo = memoryRepository()
+    const viewer = ref(false)
+    useFamilyTree({ repository: repo, canEdit: viewer })
+    await t.loadData()
+    expect(t.people.value).toHaveLength(8)
+    expect(repo.saves).toBe(0)
   })
 
   it('applies external snapshots (undoable) and ignores echoes', async () => {

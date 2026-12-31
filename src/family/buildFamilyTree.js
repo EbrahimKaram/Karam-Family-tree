@@ -2,17 +2,24 @@
  * Transforms flat people[] + marriages[] into positioned nodes and links
  * for D3 rendering with couple-aware layout.
  *
+ * CodeFlower-style collapse growth: a collapsed unit absorbs its hidden
+ * descendants and its card(s) scale up uniformly (both spouses share the
+ * same scale — father and mother side grow together). Expanding shrinks
+ * them back to 1.0. Each node carries hiddenCount + collapseScale so the
+ * renderer can grow/shrink cards elastically without rebuilding the layout.
+ *
  * Supports multiple disconnected family branches and collapse/expand.
  *
  * Dual parents: when both spouses have their own (different) parents, the
  * couple hangs under the earlier-established set and the other set is laid
  * out as its own in-law tree beside the main one — on the side its child
  * sits on, vertically aligned one level above the claimant like normal
- * parents — joined to their child by a standard family connector running in
- * its own lane (offset below the main bar) so it never overlaps the other
- * parents' family bar. Both spouses stay visibly connected to their own
- * parents instead of one spouse being pulled out of their parents' tree.
- */
+  * parents — joined to their child by a standard family connector running in
+  * its own lane (offset below the main bar) so it never overlaps the other
+  * parents' family bar. Both spouses stay visibly connected to their own
+  * parents instead of one spouse being pulled out of their parents' tree.
+  */
+import { collapseScale, hiddenDescendantCount } from './collapseScale'
 export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
   if (!people.length) return { nodes: [], links: [], totalWidth: 0, totalHeight: 0 }
 
@@ -144,6 +151,20 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
   const hw = NODE_W / 2
   const hh = NODE_H / 2
 
+  // CodeFlower-style growth: how many person-cards each collapsed unit
+  // absorbed, + scale. Identical for both spouses so the father and
+  // mother cards grow/shrink together.
+  for (const unit of units) {
+    unit.hiddenCount = hiddenDescendantCount(unit)
+    unit.collapseScale = collapseScale(unit.hiddenCount)
+    // half-distance from couple center to each spouse center, grown so
+    // scaled cards keep COUPLE_GAP between their inner edges instead of
+    // overlapping (see screenshot: s=1.6 cards overlapped at fixed gap)
+    unit.halfSep = unit.spouse ? hw * unit.collapseScale + COUPLE_GAP / 2 : 0
+  }
+
+
+
   // ── Phase 4 (as a function): layout a given tree order ──
   // ordered: [{ unit, yOff }] — yOff shifts a whole tree vertically (used to
   // align in-law trees one level above their claimant, like normal parents)
@@ -155,7 +176,10 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
 
     function calcWidth(unit) {
       if (widthCache.has(unit)) return widthCache.get(unit)
-      const ownWidth = unit.spouse ? (NODE_W * 2 + COUPLE_GAP) : NODE_W
+      // scaled own width: grown cards reserve their visual extent so
+      // neighbours never slide under them
+      const s = unit.collapseScale || 1
+      const ownWidth = unit.spouse ? (NODE_W * s * 2 + COUPLE_GAP) : NODE_W * s
       let w = ownWidth
       if (!unit.isCollapsed && unit.children.length) {
         const kidsW = unit.children.reduce((s, c) => s + calcWidth(c), 0)
@@ -173,7 +197,13 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
         isCollapsed: unit.isCollapsed,
         collapseId: unit.collapseId,
         isPrimary,
-        collapseIndicatorOffsetX: isPrimary && unit.spouse ? hw + COUPLE_GAP / 2 : 0
+        hiddenCount: unit.hiddenCount,
+        collapseScale: unit.collapseScale,
+        // Badge lives inside the primary card's scaled <g>, so its local
+        // x must be pre-divided by s: global = personX + local * s = cx.
+        // (Without this the offset overshoots and the badge drifts under
+        // the spouse card once the couple grows.)
+        collapseIndicatorOffsetX: isPrimary && unit.spouse ? unit.halfSep / (unit.collapseScale || 1) : 0
       })
     }
 
@@ -182,11 +212,12 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
       laidOut.add(unit)
 
       if (unit.spouse) {
-        const personX = cx - hw - COUPLE_GAP / 2
-        const spouseX = cx + hw + COUPLE_GAP / 2
+        const personX = cx - unit.halfSep
+        const spouseX = cx + unit.halfSep
         pushNode(unit.person.id, unit.person, personX, cy, unit, true)
         pushNode(unit.spouse.id, unit.spouse, spouseX, cy, unit, false)
-        links.push({ type: 'marriage', x1: personX + hw, y1: cy, x2: spouseX - hw, y2: cy })
+        const edge = hw * unit.collapseScale
+        links.push({ type: 'marriage', x1: personX + edge, y1: cy, x2: spouseX - edge, y2: cy })
       } else {
         pushNode(unit.person.id, unit.person, cx, cy, unit, true)
       }
@@ -196,21 +227,32 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
         const kidWs = kids.map(k => calcWidth(k))
         const totalW = kidWs.reduce((a, b) => a + b, 0) + (kids.length - 1) * SIBLING_GAP
         let startX = cx - totalW / 2
-        const childY = cy + LEVEL_H
+        // keep the visual gap constant when parent/children are grown:
+        // child row drops by the extra half-heights on both sides
+        const ps = unit.collapseScale || 1
+        let maxKidS = 1
+        for (const k of kids) maxKidS = Math.max(maxKidS, k.collapseScale || 1)
+        const childY = cy + LEVEL_H + hh * (ps - 1) + hh * (maxKidS - 1)
         const childConnections = []
+        const kidIds = []
         kids.forEach((child, i) => {
           const childCx = startX + kidWs[i] / 2
-          const childConnectX = child.spouse ? (childCx - hw - COUPLE_GAP / 2) : childCx
-          childConnections.push({ x: childConnectX, y: childY - hh })
+          const childConnectX = child.spouse ? (childCx - child.halfSep) : childCx
+          const cs = child.collapseScale || 1
+          childConnections.push({ x: childConnectX, y: childY - hh * cs })
+          kidIds.push(child.person.id)
           layoutUnit(child, childCx, childY, depth + 1)
           startX += kidWs[i] + SIBLING_GAP
         })
         links.push({
           type: 'family',
           parentX: cx,
-          parentY: cy + hh,
+          parentY: cy + hh * ps,
           coupleY: unit.spouse ? cy : null,
-          children: childConnections
+          children: childConnections,
+          pId: unit.person.id,
+          sId: unit.spouse ? unit.spouse.id : null,
+          kidIds
         })
       }
     }
@@ -308,16 +350,19 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
     links.push({
       type: 'family',
       parentX,
-      parentY: pNode.y + hh,
+      parentY: pNode.y + hh * (pNode.collapseScale || 1),
       coupleY: sNode ? pNode.y : null,
-      children: [{ x: childNode.x, y: childNode.y - hh }],
+      children: [{ x: childNode.x, y: childNode.y - hh * (childNode.collapseScale || 1) }],
+      pId: inLaw.person.id,
+      sId: inLaw.spouse ? inLaw.spouse.id : null,
+      kidIds: [u.inLawChildId],
       inLaw: true,
       laneDy: (++inLawLane) * INLAW_LANE_DY
     })
   }
 
   let totalHeight = 0
-  for (const n of nodes) totalHeight = Math.max(totalHeight, n.y + hh)
+  for (const n of nodes) totalHeight = Math.max(totalHeight, n.y + hh * (n.collapseScale || 1))
   totalHeight += LEVEL_H - hh
 
   return {

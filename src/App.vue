@@ -15,12 +15,36 @@
           v-model="searchQuery"
           class="search-input"
           placeholder="Search family…"
+          aria-label="Search family"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-controls="family-search-results"
+          :aria-expanded="searchOpen && Boolean(searchResults.length)"
+          :aria-activedescendant="activeSearchId"
           @focus="searchOpen = true"
           @keydown.escape="clearSearch"
-          @keydown.enter="goToFirstResult"
+          @keydown.enter.prevent="chooseSearchResult"
+          @keydown.down.prevent="moveSearchResult(1)"
+          @keydown.up.prevent="moveSearchResult(-1)"
         />
-        <ul v-if="searchOpen && searchResults.length" class="search-results">
-          <li v-for="p in searchResults" :key="p.id" @click="goToPerson(p)">
+        <ul
+          v-if="searchOpen && searchResults.length"
+          id="family-search-results"
+          class="search-results"
+          role="listbox"
+          aria-label="Family search results"
+        >
+          <li
+            v-for="(p, index) in searchResults"
+            :id="'family-search-option-' + p.id"
+            :key="p.id"
+            role="option"
+            :aria-selected="index === activeSearchIndex"
+            :class="{ active: index === activeSearchIndex }"
+            @mousedown.prevent
+            @mousemove="activeSearchIndex = index"
+            @click="goToPerson(p, 'pointer')"
+          >
             <span class="sr-name">{{ displayName(p) }}</span>
             <span class="sr-ar" v-if="p.first_name_ar || p.last_name_ar">
               {{ (p.first_name_ar || '') + ' ' + (p.last_name_ar || '') }}
@@ -51,6 +75,11 @@
         <p>This tree is private to family members.</p>
         <LoginButton />
       </div>
+      <div v-else-if="mode === 'remote' && !canView" class="auth-gate">
+        <h2>Access not available</h2>
+        <p>This Google account's name does not end in Karam. Contact an editor if you should have access.</p>
+        <LoginButton />
+      </div>
       <template v-else>
       <FamilyTreeD3
         :data="treeData"
@@ -75,30 +104,58 @@
         :marriages="selectedMarriages"
         :people="people"
         :editable="canEdit"
+        :is-new="isNewPerson"
+        :autofocus="editorAutofocus"
+        :saving="photoSaving"
         @save="onSavePerson"
         @delete="onDeletePerson"
-        @close="selectedPersonId = null"
+        @close="onCloseSidebar"
+        @dirty-change="editorDirty = $event"
         @add-marriage="onAddMarriageFromSidebar"
         @remove-marriage="onRemoveMarriage"
       />
       </template>
     </main>
+
+    <div
+      v-if="feedback"
+      class="feedback-toast"
+      :class="feedback.type"
+      :role="feedback.type === 'error' ? 'alert' : 'status'"
+      aria-live="polite"
+    >
+      {{ feedback.message }}
+      <button type="button" aria-label="Dismiss message" @click="feedback = null">&times;</button>
+    </div>
+
+    <ConfirmDialog
+      v-if="confirmation"
+      :title="confirmation.title"
+      :message="confirmation.message"
+      :confirm-label="confirmation.confirmLabel"
+      :cancel-label="confirmation.cancelLabel"
+      :danger="confirmation.danger"
+      @confirm="confirmPendingAction"
+      @cancel="confirmation = null"
+    />
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import FamilyTreeD3 from './components/FamilyTreeD3.vue'
 import PersonSidebar from './components/PersonSidebar.vue'
+import ConfirmDialog from './components/ConfirmDialog.vue'
 import LoginButton from './auth/LoginButton.vue'
 import { useFamilyTree } from './family/useFamilyTree'
 import { useAuth } from './auth/useAuth'
 import { localRepository } from './family/localRepository'
 import { createSupabaseRepository } from './family/supabaseRepository'
 import { getSupabaseClient } from './lib/supabaseClient'
+import { createPersonDraft, personDisplayName } from './family/personForm'
 
 const auth = useAuth()
-const { user, role, mode, authReady, authError } = auth
+const { user, role, mode, authReady, authError, canView } = auth
 
 // Backend + permission seams: Supabase when configured, localStorage
 // otherwise. canEdit is owned by useAuth (role-driven) and shared into
@@ -135,17 +192,18 @@ const {
 } = useFamilyTree({ repository, canEdit: auth.canEdit })
 
 function showGuardError(fallback) {
-  alert(lastError.value || fallback)
+  showFeedback(lastError.value || fallback, 'error')
 }
 
 onMounted(async () => {
   await auth.init()
-  await loadData()
+  if (canView.value) await loadData()
   window.addEventListener('click', closeSearch)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('click', closeSearch)
+  clearTimeout(feedbackTimer)
 })
 
 const recenterKey = ref(0)
@@ -155,6 +213,22 @@ const focusKey = ref(0)
 const searchQuery = ref('')
 const searchOpen = ref(false)
 const searchWrapRef = ref(null)
+const activeSearchIndex = ref(-1)
+const draftPerson = ref(null)
+const feedback = ref(null)
+const confirmation = ref(null)
+const editorDirty = ref(false)
+const editorAutofocus = ref(false)
+let feedbackTimer = 0
+const photoSaving = ref(false)
+
+watch(searchQuery, () => {
+  activeSearchIndex.value = -1
+})
+
+watch(lastError, (message) => {
+  if (message) showFeedback(message, 'error')
+})
 
 function closeSearch(e) {
   if (searchWrapRef.value && !searchWrapRef.value.contains(e.target)) {
@@ -163,7 +237,7 @@ function closeSearch(e) {
 }
 
 function displayName(p) {
-  return ((p.first_name || '') + ' ' + (p.last_name || '')).trim() || 'Unnamed'
+  return personDisplayName(p)
 }
 
 const searchResults = computed(() => {
@@ -178,57 +252,154 @@ const searchResults = computed(() => {
     .slice(0, 8)
 })
 
-function goToPerson(p) {
-  selectedPersonId.value = p.id
-  focusPersonId.value = p.id
-  focusKey.value++
-  searchOpen.value = false
-  searchQuery.value = ''
+function goToPerson(p, source = 'keyboard') {
+  guardEditorTransition(() => {
+    draftPerson.value = null
+    selectedPersonId.value = p.id
+    editorAutofocus.value = source === 'keyboard'
+    focusPersonId.value = p.id
+    focusKey.value++
+    searchOpen.value = false
+    searchQuery.value = ''
+  })
 }
 
-function goToFirstResult() {
-  if (searchResults.value.length) goToPerson(searchResults.value[0])
+const activeSearchId = computed(() => {
+  const person = searchResults.value[activeSearchIndex.value]
+  return person ? 'family-search-option-' + person.id : undefined
+})
+
+function moveSearchResult(direction) {
+  if (!searchResults.value.length) return
+  searchOpen.value = true
+  const last = searchResults.value.length - 1
+  if (activeSearchIndex.value === -1) {
+    activeSearchIndex.value = direction > 0 ? 0 : last
+  } else {
+    activeSearchIndex.value = (activeSearchIndex.value + direction + searchResults.value.length) % searchResults.value.length
+  }
+  requestAnimationFrame(() => {
+    document.getElementById(activeSearchId.value)?.scrollIntoView({ block: 'nearest' })
+  })
+}
+
+function chooseSearchResult() {
+  const person = searchResults.value[activeSearchIndex.value] || searchResults.value[0]
+  if (person) goToPerson(person, 'keyboard')
 }
 
 function clearSearch() {
   searchQuery.value = ''
   searchOpen.value = false
+  activeSearchIndex.value = -1
 }
 
 function doReset() {
-  if (confirm('Reset the tree back to the seed data? Your edits will be lost.')) {
-    resetToSeed()
-    recenterKey.value++
+  requestConfirmation({
+    title: 'Reset family tree?',
+    message: 'This restores the original example data. Your browser data will be replaced, but you can undo the reset immediately.',
+    confirmLabel: 'Reset data',
+    danger: true
+  }, () => {
+    if (resetToSeed()) {
+      draftPerson.value = null
+      recenterKey.value++
+      showFeedback('Family tree reset.', 'success')
+    } else {
+      showGuardError('Could not reset data.')
+    }
+  })
+}
+
+const selectedPerson = computed(() => {
+  if (draftPerson.value) return draftPerson.value
+  return selectedPersonId.value ? getPersonById(selectedPersonId.value) : null
+})
+
+const isNewPerson = computed(() => Boolean(draftPerson.value))
+
+const selectedMarriages = computed(() => {
+  if (!selectedPersonId.value || draftPerson.value) return []
+  return getMarriagesForPerson(selectedPersonId.value)
+})
+
+function onSelectPerson(person, source = 'pointer') {
+  if (!draftPerson.value && selectedPersonId.value === person.id) return
+  guardEditorTransition(() => {
+    draftPerson.value = null
+    selectedPersonId.value = person.id
+    editorAutofocus.value = source === 'keyboard'
+  })
+}
+
+async function onSavePerson(updated, photoFile) {
+  lastError.value = ''
+  if (draftPerson.value) {
+    const { id: _draftId, ...draft } = updated
+    const created = addPerson(draft)
+    if (!created) {
+      showGuardError('Could not add person.')
+      return
+    }
+    draftPerson.value = null
+    selectedPersonId.value = created.id
+    editorDirty.value = false
+    showFeedback(personDisplayName(created) + ' added.', 'success')
+    return
   }
-}
-
-const selectedPerson = computed(() =>
-  selectedPersonId.value ? getPersonById(selectedPersonId.value) : null
-)
-
-const selectedMarriages = computed(() =>
-  selectedPersonId.value ? getMarriagesForPerson(selectedPersonId.value) : []
-)
-
-function onSelectPerson(person) {
-  selectedPersonId.value = person.id
-}
-
-function onSavePerson(updated) {
-  if (!updatePerson(updated)) showGuardError('Could not save.')
-  // keep sidebar open so user can continue editing
+  let personToSave = updated
+  if (photoFile) {
+    photoSaving.value = true
+    try {
+      const photoUrl = await repository.uploadPhoto(updated.id, photoFile)
+      personToSave = { ...updated, photo_url: photoUrl }
+    } catch (error) {
+      showFeedback(error instanceof Error ? error.message : 'Could not upload photo.', 'error')
+      return
+    } finally {
+      photoSaving.value = false
+    }
+  }
+  if (!updatePerson(personToSave)) {
+    showGuardError('Could not save.')
+    return
+  }
+  showFeedback(personDisplayName(personToSave) + ' saved.', 'success')
+  editorDirty.value = false
 }
 
 function doUndo() {
-  if (!undo()) showGuardError('Nothing to undo.')
+  guardEditorTransition(() => {
+    if (!undo()) {
+      showGuardError('Nothing to undo.')
+      return
+    }
+    showFeedback('Last change undone.', 'success')
+  })
 }
 
 function doRedo() {
-  if (!redo()) showGuardError('Nothing to redo.')
+  guardEditorTransition(() => {
+    if (!redo()) {
+      showGuardError('Nothing to redo.')
+      return
+    }
+    showFeedback('Change restored.', 'success')
+  })
 }
 
 function onDeletePerson(id) {
-  deletePerson(id)
+  const person = getPersonById(id)
+  if (!person) return
+  requestConfirmation({
+    title: 'Delete ' + personDisplayName(person) + '?',
+    message: 'This removes the person and their marriage links. Parent references on their children are cleared. You can undo this action.',
+    confirmLabel: 'Delete person',
+    danger: true
+  }, () => {
+    if (deletePerson(id)) showFeedback(personDisplayName(person) + ' deleted.', 'success')
+    else showGuardError('Could not delete person.')
+  })
 }
 
 function onAddChild(parentId) {
@@ -262,17 +433,97 @@ function onToggleCollapse(personId) {
 }
 
 function onAddMarriageFromSidebar(marriage) {
-  if (!addMarriage(marriage)) showGuardError('Could not link spouse.')
+  if (!addMarriage(marriage)) {
+    showGuardError('Could not link spouse.')
+    return
+  }
+  showFeedback('Marriage linked.', 'success')
 }
 
 function onRemoveMarriage(marriageId) {
-  removeMarriage(marriageId)
+  const marriage = marriages.value.find(m => m.id === marriageId)
+  const spouseNames = marriage
+    ? [getPersonById(marriage.person_a_id), getPersonById(marriage.person_b_id)]
+        .filter(Boolean)
+        .map(personDisplayName)
+        .join(' and ')
+    : 'these people'
+  requestConfirmation({
+    title: 'Remove marriage?',
+    message: 'Remove the marriage for ' + spouseNames + '? Children stay linked to their parents.',
+    confirmLabel: 'Remove marriage',
+    danger: true
+  }, () => {
+    if (removeMarriage(marriageId)) showFeedback('Marriage removed.', 'success')
+    else showGuardError('Could not remove marriage.')
+  })
 }
 
 function onAddRootPerson() {
-  const p = addPerson({})
-  if (!p) { showGuardError('Could not add person.'); return }
-  selectedPersonId.value = p.id
+  guardEditorTransition(() => {
+    selectedPersonId.value = null
+    draftPerson.value = createPersonDraft()
+    editorAutofocus.value = false
+  })
+}
+
+function onCloseSidebar(dirty) {
+  editorDirty.value = dirty
+  if (!dirty) {
+    closeEditor()
+    return
+  }
+  requestConfirmation({
+    title: draftPerson.value ? 'Discard new person?' : 'Discard unsaved changes?',
+    message: 'Changes in the editor have not been saved.',
+    cancelLabel: 'Keep editing',
+    confirmLabel: 'Discard changes',
+    danger: true
+  }, closeEditor)
+}
+
+function closeEditor() {
+  editorDirty.value = false
+  editorAutofocus.value = false
+  draftPerson.value = null
+  selectedPersonId.value = null
+}
+
+function guardEditorTransition(action) {
+  if (!editorDirty.value) {
+    action()
+    return
+  }
+  requestConfirmation({
+    title: 'Discard unsaved changes?',
+    message: 'Leave the editor and discard the changes you have not saved?',
+    cancelLabel: 'Keep editing',
+    confirmLabel: 'Discard changes',
+    danger: true
+  }, () => {
+    closeEditor()
+    action()
+  })
+}
+
+function requestConfirmation(options, action) {
+  confirmation.value = {
+    cancelLabel: 'Cancel',
+    ...options,
+    action
+  }
+}
+
+function confirmPendingAction() {
+  const action = confirmation.value?.action
+  confirmation.value = null
+  action?.()
+}
+
+function showFeedback(message, type = 'success') {
+  clearTimeout(feedbackTimer)
+  feedback.value = { message, type }
+  feedbackTimer = setTimeout(() => { feedback.value = null }, type === 'error' ? 6000 : 3200)
 }
 </script>
 
@@ -403,6 +654,11 @@ function onAddRootPerson() {
   background: rgba(90, 169, 255, 0.1);
 }
 
+.search-results li.active {
+  background: rgba(90, 169, 255, 0.16);
+  outline: 1px solid rgba(90, 169, 255, 0.35);
+}
+
 .sr-name {
   font-size: 13px;
   font-weight: 600;
@@ -452,12 +708,11 @@ function onAddRootPerson() {
 }
 
 .btn-primary:hover {
-  transform: translateY(-1px);
   box-shadow: 0 4px 22px rgba(245, 165, 36, 0.5);
 }
 
 .btn-primary:active {
-  transform: translateY(0);
+  filter: brightness(0.96);
 }
 
 .btn-ghost {
@@ -524,6 +779,112 @@ function onAddRootPerson() {
 .auth-gate p {
   margin: 0;
   font-size: 14px;
+}
+
+.feedback-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 180;
+  max-width: min(520px, calc(100vw - 32px));
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 14px;
+  color: var(--ink);
+  background: rgba(13, 22, 40, 0.97);
+  border: 1px solid rgba(90, 169, 255, 0.45);
+  border-radius: 10px;
+  box-shadow: 0 14px 45px rgba(0, 0, 0, 0.45);
+  font-size: 13px;
+}
+
+.feedback-toast.error {
+  border-color: rgba(251, 113, 133, 0.55);
+}
+
+.feedback-toast button {
+  border: 0;
+  background: none;
+  color: var(--ink2);
+  padding: 0 3px;
+  font-size: 20px;
+  cursor: pointer;
+}
+
+@media (max-width: 1050px) {
+  .topbar {
+    height: auto;
+    min-height: 62px;
+    padding: 10px 14px;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+  }
+  .search-wrap {
+    flex: 1 1 260px;
+    max-width: none;
+    margin: 0;
+  }
+  .topbar-actions {
+    width: 100%;
+    margin-left: 0;
+    justify-content: flex-end;
+  }
+}
+
+@media (max-width: 600px) {
+  .topbar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: 8px 10px;
+    gap: 8px 10px;
+  }
+  .brand {
+    gap: 6px;
+  }
+  .brand h1 {
+    font-size: 15px;
+  }
+  .brand h1 em,
+  .brand-ar {
+    display: none;
+  }
+  .search-wrap {
+    min-width: 0;
+  }
+  .search-input {
+    min-height: 40px;
+    font-size: 16px;
+  }
+  .topbar-actions {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: auto repeat(4, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .topbar-actions :deep(.auth-box) {
+    gap: 0;
+  }
+  .topbar-actions :deep(.auth-email) {
+    display: none;
+  }
+  .topbar-actions :deep(.auth-pill) {
+    padding: 5px 7px;
+    font-size: 9px;
+  }
+  .topbar-actions :deep(button),
+  .btn-ghost,
+  .btn-primary {
+    min-width: 0;
+    min-height: 38px;
+    padding: 6px 5px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .feedback-toast {
+    bottom: 72px;
+  }
 }
 
 /* faint parchment grain over the tree — aged-paper soul */

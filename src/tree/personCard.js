@@ -17,8 +17,13 @@ import { C } from './palette'
  * @param {Function|string} opts.genderColor d3 fill accessor for the accent
  * @param {string|null} opts.selectedPersonId id getting the amber ring
  * @param {(collapseId: string) => void} opts.onToggleCollapse
+ * @param {(event: Event, datum: object) => void} opts.onOpenMenu
+ * @param {boolean} opts.editable
  */
-export function buildPersonCard(g, { NW, NH, hw, hh, genderColor, defs, selectedPersonId, onToggleCollapse }) {
+export function buildPersonCard(g, {
+  NW, NH, hw, hh, genderColor, defs, selectedPersonId, onToggleCollapse,
+  onOpenMenu, editable
+}) {
   // card bg
   g.append('rect')
     .attr('class', 'card')
@@ -65,6 +70,39 @@ export function buildPersonCard(g, { NW, NH, hw, hh, genderColor, defs, selected
       .attr('preserveAspectRatio', 'xMidYMid slice')
   })
 
+  const menuButton = g
+    .filter(function () { return editable && !this.classList.contains('ghost') })
+    .append('g')
+    .attr('class', 'card-menu-btn')
+    .attr('role', 'button')
+    .attr('tabindex', 0)
+    .attr('aria-label', d => 'Actions for ' + personName(d))
+    .attr('transform', 'translate(' + (hw - 17) + ',' + (-hh + 17) + ')')
+
+  menuButton.append('circle')
+    .attr('r', 10)
+    .attr('fill', '#101a30')
+    .attr('stroke', '#3b4f7d')
+  menuButton.append('text')
+    .attr('text-anchor', 'middle')
+    .attr('y', 4)
+    .attr('font-size', '12px')
+    .attr('fill', C.nameAr)
+    .attr('pointer-events', 'none')
+    .text('\u22ef')
+  menuButton.append('title').text(d => 'Open actions for ' + personName(d))
+  menuButton
+    .on('click', (event, d) => {
+      event.stopPropagation()
+      onOpenMenu(event, d)
+    })
+    .on('keydown', (event, d) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return
+      event.preventDefault()
+      event.stopPropagation()
+      onOpenMenu(event, d)
+    })
+
   // English name
   g.append('text')
     .attr('y', -hh + 66)
@@ -74,7 +112,9 @@ export function buildPersonCard(g, { NW, NH, hw, hh, genderColor, defs, selected
     .attr('fill', C.name)
     .attr('font-family', 'Inter, sans-serif')
     .text(d => {
-      const name = ((d.person.first_name || '') + ' ' + (d.person.last_name || '')).trim() || 'Unnamed'
+      const english = ((d.person.first_name || '') + ' ' + (d.person.last_name || '')).trim()
+      const arabic = ((d.person.first_name_ar || '') + ' ' + (d.person.last_name_ar || '')).trim()
+      const name = english || (arabic ? '' : 'Unnamed')
       return name.length > 18 ? name.slice(0, 17) + '…' : name
     })
 
@@ -104,13 +144,34 @@ export function buildPersonCard(g, { NW, NH, hw, hh, genderColor, defs, selected
   collapseBtn
     .append('circle')
     .attr('class', 'collapse-btn')
+    .attr('role', 'button')
+    .attr('tabindex', 0)
+    .attr('aria-label', d => d.isCollapsed ? 'Expand descendants' : 'Collapse descendants')
     .attr('cx', d => d.collapseIndicatorOffsetX).attr('cy', hh + 4)
-    .attr('r', 9)
+    .attr('r', d => d.isCollapsed && (d.hiddenCount || 0) > 9 ? 11 : 9)
     .attr('fill', d => d.isCollapsed ? C.selected : '#101a30')
     .attr('stroke', d => d.isCollapsed ? C.selected : '#3b4f7d')
     .attr('stroke-width', 1.25)
     .style('cursor', 'pointer')
+    .append('title')
+    .text(d => {
+      if (!d.hasChildren) return ''
+      const n = d.hiddenCount || 0
+      return d.isCollapsed
+        ? (n + ' hidden descendant' + (n === 1 ? '' : 's') + ' — click to expand')
+        : 'Click to collapse descendants'
+    })
+
+  // re-select the circle for the click handler (title is a child, not a sibling)
+  collapseBtn
+    .selectAll('circle.collapse-btn')
     .on('click', (event, d) => {
+      event.stopPropagation()
+      onToggleCollapse(d.collapseId)
+    })
+    .on('keydown', (event, d) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return
+      event.preventDefault()
       event.stopPropagation()
       onToggleCollapse(d.collapseId)
     })
@@ -119,9 +180,21 @@ export function buildPersonCard(g, { NW, NH, hw, hh, genderColor, defs, selected
     .append('text')
     .attr('x', d => d.collapseIndicatorOffsetX).attr('y', hh + 8)
     .attr('text-anchor', 'middle')
-    .attr('font-size', '11px')
+    .attr('font-size', d => d.isCollapsed && (d.hiddenCount || 0) > 1 ? '9px' : '11px')
     .attr('font-weight', '600')
     .attr('fill', d => d.isCollapsed ? '#241503' : '#a8b6d8')
     .attr('pointer-events', 'none')
-    .text(d => d.isCollapsed ? '+' : String.fromCharCode(8722))
+    .text(d => {
+      if (!d.isCollapsed) return String.fromCharCode(8722)
+      const n = d.hiddenCount || 0
+      if (n <= 1) return '+'
+      return '+' + (n > 99 ? '99+' : n)
+    })
+}
+
+function personName(d) {
+  const english = ((d.person.first_name || '') + ' ' + (d.person.last_name || '')).trim()
+  if (english) return english
+  const arabic = ((d.person.first_name_ar || '') + ' ' + (d.person.last_name_ar || '')).trim()
+  return arabic || 'Unnamed'
 }

@@ -15,6 +15,13 @@ import './repository'
 const PEOPLE_TABLE = 'people'
 const MARRIAGES_TABLE = 'marriages'
 const PHOTO_BUCKET = 'person-photos'
+const PHOTO_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
+const PHOTO_EXTENSIONS = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif'
+}
 const SAVE_DEBOUNCE_MS = 800
 
 const PERSON_COLUMNS = [
@@ -195,13 +202,13 @@ export function createSupabaseRepository(client) {
     },
 
     async uploadPhoto(personId, file) {
-      if (!file || !file.type.startsWith('image/')) {
-        throw new Error('Please choose an image file.')
+      if (!file || !PHOTO_MIME_TYPES.has(file.type)) {
+        throw new Error('Please choose a JPEG, PNG, WebP, or GIF image.')
       }
       if (file.size > 5 * 1024 * 1024) {
         throw new Error('Image is too large (max 5 MB).')
       }
-      const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg'
+      const ext = PHOTO_EXTENSIONS[file.type]
       const path = `${personId}/avatar.${ext}`
       const { error } = await client.storage
         .from(PHOTO_BUCKET)

@@ -11,6 +11,9 @@
   "author": "",
   "license": "ISC",
   "description": "",
+  "engines": {
+    "node": "26.x"
+  },
   "dependencies": {
     "@supabase/supabase-js": "^2.117.2",
     "@vueuse/core": "^14.2.1",
@@ -19,8 +22,11 @@
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.4",
-    "happy-dom": "^20.14.5",
+    "happy-dom": "^21.0.4",
     "vite": "^7.3.1",
     "vitest": "^5.0.3"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
   }
 }

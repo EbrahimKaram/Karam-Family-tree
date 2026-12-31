@@ -152,7 +152,7 @@ export function useFamilyTree(deps = {}) {
       people.value = stored.people || []
       marriages.value = stored.marriages || []
     } else {
-      loadSeedData()
+      loadSeedData(activeCanEdit.value)
     }
     clearHistory()
     // Set next ID counter above any existing IDs
@@ -167,10 +167,10 @@ export function useFamilyTree(deps = {}) {
     startSync()
   }
 
-  function loadSeedData() {
+  function loadSeedData(shouldPersist = true) {
     people.value = seedData.people.map(p => ({ ...p }))
     marriages.value = seedData.marriages.map(m => ({ ...m }))
-    persist()
+    if (shouldPersist) persist()
   }
 
   function resetToSeed() {

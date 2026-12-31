@@ -27,12 +27,13 @@ access, "Local mode" badge). To share one live tree:
 cp .env.example .env   # fill VITE_SUPABASE_URL + VITE_SUPABASE_ANON_KEY
 ```
 
-then apply `supabase/migrations/0001_schema.sql` (`npx supabase db push` or
-the dashboard SQL editor) and grant yourself editor — see
+then apply all `supabase/migrations/` files in numeric order with
+`npx supabase db push` (or use the dashboard SQL editor) and grant yourself editor — see
 `supabase/README.md`. Google sign-in is then required to view; new users land
-as **viewers** (read-only) until an editor grants them the `editor` role in
-`user_roles`. Writes are enforced server-side by RLS; the UI's `canEdit`
-gates are UX only.
+as **viewers** (read-only) until an editor grants them the `editor` role.
+Editors can pre-authorize any email as a `viewer` or `editor` in
+`pending_guests`; see `supabase/README.md`. Writes are enforced server-side
+by RLS; the UI's `canEdit` gates are UX only.
 
 ## Data
 
