@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { familyBarSpan } from '../../src/tree/linkGeometry'
+import { familyBarSpan, familyChildDrop } from '../../src/tree/linkGeometry'
 
 describe('familyBarSpan', () => {
   it('extends an asymmetric child span to the parent trunk', () => {
@@ -12,5 +12,14 @@ describe('familyBarSpan', () => {
 
   it('does not draw a bar when every endpoint is coincident', () => {
     expect(familyBarSpan(100, [100])).toBeNull()
+  })
+
+  it('keeps a dragged child drop vertical at its live x-coordinate', () => {
+    expect(familyChildDrop(450, 320, 200)).toEqual({
+      x1: 450,
+      y1: 200,
+      x2: 450,
+      y2: 320
+    })
   })
 })

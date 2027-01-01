@@ -31,7 +31,7 @@ import { createBackdrop } from '../tree/backdrop'
 import { buildPersonCard } from '../tree/personCard'
 import { personDisplayName } from '../family/personForm'
 import { C } from '../tree/palette'
-import { familyBarSpan } from '../tree/linkGeometry'
+import { familyBarSpan, familyChildDrop } from '../tree/linkGeometry'
 
 const props = defineProps({
   data: { type: Object, required: true },
@@ -308,22 +308,20 @@ function updateLinks() {
         ? (L.p === dragged ? s : p)
         : p
       const py = familyParent.y + hh * sc(familyParent)
-      // the horizontal bar ignores a dragged child so it never stretches
-      const spanKids = (dragged ? kids.filter(k => k.id !== dragged) : kids)
-      const sk = spanKids.length ? spanKids : kids
+      // Keep the bar at the siblings' stable row while a child moves. The
+      // horizontal span follows the dragged card, but its y position does not.
+      const steadyKids = dragged ? kids.filter(k => k.id !== dragged) : kids
+      const baselineKids = steadyKids.length ? steadyKids : kids
       let top = Infinity
-      for (const k of sk) top = Math.min(top, k.y - hh * sc(k))
+      for (const k of baselineKids) top = Math.min(top, k.y - hh * sc(k))
       // In-law bridges stay in the open space above the child cards. The
       // clamp prevents a larger lane offset from landing on a card border.
       const midY = familyBarY(py, top, L.laneDy, L.inLaw)
       // The bar must include the trunk x-coordinate. Uneven child subtree
       // widths can otherwise put the child-span midpoint away from the
       // parents, which turns the trunk into a diagonal.
-      const barSpan = familyBarSpan(px, sk.map(k => k.x))
-      // a dragged single child already connects via its straight drop —
-      // the bridge would just chase it, so hide it while dragged
+      const barSpan = familyBarSpan(px, kids.map(k => k.x))
       const drawBridge = !!barSpan
-        && !(sk.length === 1 && dragged && sk[0].id === dragged)
       // bridge jumps: an in-law connector hops over (arcs across) any line
       // not associated with it instead of touching it
       let jumpXs = []
@@ -360,11 +358,7 @@ function updateLinks() {
             .attr('x1', px).attr('y1', p.y).attr('x2', px).attr('y2', py)
         } else if (sg.kind === 'trunk') {
           sg.str = easeBlend(sg.str, parentDragged ? 1 : 0)
-          // a dragged single child already connects straight to its parents
-          // through its own drop — the trunk would dangle from (px,py) down
-          // to an empty midY that tracks the cursor, so fade it out (same
-          // condition that hides the bridge below)
-          sg.fade = easeBlend(sg.fade, (sk.length === 1 && dragged && sk[0].id === dragged) ? 1 : 0)
+          sg.fade = easeBlend(sg.fade, 0)
           const t = sg.str
           const sourceX = s && s.el ? px : (dSp ? dSp.x : px)
           const sourceY = s && s.el ? coupleJunctionY : (dSp ? dSp.y : py)
@@ -405,11 +399,9 @@ function updateLinks() {
         } else if (sg.kind === 'drop') {
           const k = springs.get(sg.kid)
           if (!k || !k.el) continue
-          sg.str = easeBlend(sg.str, (dragged && sg.kid === dragged) ? 1 : 0)
-          const t = sg.str
-          // straight: card center -> trunk top; elbow: vertical drop off the bar
-          sg.el.attr('x1', k.x).attr('y1', lerp(midY, k.y, t))
-            .attr('x2', lerp(k.x, px, t)).attr('y2', lerp(k.y - hh * sc(k), py, t))
+          const drop = familyChildDrop(k.x, k.y - hh * sc(k), midY)
+          sg.el.attr('x1', drop.x1).attr('y1', drop.y1)
+            .attr('x2', drop.x2).attr('y2', drop.y2)
         }
       }
     }
@@ -936,9 +928,10 @@ function render() {
 
       // vertical drop per child
       children.forEach(child => {
+        const drop = familyChildDrop(child.x, child.y, midY)
         linkG.append('line')
-          .attr('x1', child.x).attr('y1', midY)
-          .attr('x2', child.x).attr('y2', child.y)
+          .attr('x1', drop.x1).attr('y1', drop.y1)
+          .attr('x2', drop.x2).attr('y2', drop.y2)
           .attr('stroke', C.link).attr('stroke-width', 2).attr('opacity', 0.85)
       })
     }

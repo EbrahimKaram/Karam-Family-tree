@@ -7,3 +7,7 @@ export function familyBarSpan(parentX, childXs) {
   }
   return max - min > 0.5 ? [min, max] : null
 }
+
+export function familyChildDrop(childX, childTop, barY) {
+  return { x1: childX, y1: barY, x2: childX, y2: childTop }
+}
