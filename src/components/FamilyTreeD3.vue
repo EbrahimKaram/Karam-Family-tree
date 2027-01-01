@@ -294,7 +294,7 @@ function updateLinks() {
       if (!p || !p.el) continue
       const s = L.s ? springs.get(L.s) : null
       const px = (s && s.el) ? (p.x + s.x) / 2 : p.x
-      const py = p.y + hh * sc(p)
+      const coupleJunctionY = (s && s.el) ? (p.y + s.y) / 2 : p.y
       const kids = []
       for (const k of L.kids) {
         const ks = springs.get(k)
@@ -303,6 +303,10 @@ function updateLinks() {
       if (!kids.length) continue
       const dSp = dragged ? springs.get(dragged) : null
       const parentDragged = !!(dragged && dSp && dSp.el && (L.p === dragged || L.s === dragged))
+      const familyParent = parentDragged && s
+        ? (L.p === dragged ? s : p)
+        : p
+      const py = familyParent.y + hh * sc(familyParent)
       // the horizontal bar ignores a dragged child so it never stretches
       const spanKids = (dragged ? kids.filter(k => k.id !== dragged) : kids)
       const sk = spanKids.length ? spanKids : kids
@@ -372,12 +376,10 @@ function updateLinks() {
           // condition that hides the bridge below)
           sg.fade = easeBlend(sg.fade, (sk.length === 1 && dragged && sk[0].id === dragged) ? 1 : 0)
           const t = sg.str
-          // dSp is null when nobody is dragged: guard it, since JS evaluates
-          // lerp() arguments eagerly (a null deref here kills the whole render)
-          const dx = dSp ? dSp.x : px
-          const dy = dSp ? dSp.y : py
+          const sourceX = s && s.el ? px : (dSp ? dSp.x : px)
+          const sourceY = s && s.el ? coupleJunctionY : (dSp ? dSp.y : py)
           sg.el.attr('opacity', 0.9 * (1 - sg.fade))
-            .attr('x1', lerp(px, dx, t)).attr('y1', lerp(py, dy, t))
+            .attr('x1', lerp(px, sourceX, t)).attr('y1', lerp(py, sourceY, t))
             .attr('x2', lerp(trunkRestX, barMidX, t)).attr('y2', midY)
         } else if (sg.kind === 'bar') {
           if (!drawBridge) { sg.el.attr('opacity', 0); continue }

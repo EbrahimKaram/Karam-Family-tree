@@ -133,6 +133,9 @@
         </template>
       </section>
       </fieldset>
+      <p v-if="remoteConflict" class="form-error" role="status">
+        This person was changed elsewhere. Your edits are kept, and saving will overwrite those fields.
+      </p>
       <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
     </div>
 
@@ -148,7 +151,7 @@
 
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { createPersonDraft, normalizePerson, personDisplayName, validatePerson } from '../family/personForm'
+import { createPersonDraft, mergePersonForm, normalizePerson, personDisplayName, validatePerson } from '../family/personForm'
 import ArabicNameInput from './ArabicNameInput.vue'
 
 const props = defineProps({
@@ -172,16 +175,33 @@ const sidebarRef = ref(null)
 const closeRef = ref(null)
 const photoInput = ref(null)
 const photoFile = ref(null)
+const remoteConflict = ref(false)
+// What Save last emitted, to tell our own update from someone else's.
+let submitted = null
 
 function loadForm() {
   form.value = { ...createPersonDraft(), ...props.person }
   formError.value = ''
+  remoteConflict.value = false
+  submitted = null
   initialSnapshot.value = JSON.stringify(form.value)
   clearPhotoSelection()
 }
 
 loadForm()
-watch(() => props.person, loadForm)
+watch(() => props.person, (person, previous) => {
+  const latest = { ...createPersonDraft(), ...person }
+  const isOwnSave = submitted && Object.keys(submitted)
+    .every(key => key === 'photo_url' || submitted[key] === latest[key])
+  if (!person.id || person.id !== previous.id || isOwnSave) {
+    loadForm()
+    return
+  }
+  const merged = mergePersonForm(form.value, JSON.parse(initialSnapshot.value), latest)
+  form.value = merged.form
+  remoteConflict.value = remoteConflict.value || merged.conflict
+  initialSnapshot.value = JSON.stringify(latest)
+})
 
 const isDirty = computed(() =>
   JSON.stringify(form.value) !== initialSnapshot.value || Boolean(photoFile.value)
@@ -269,6 +289,7 @@ function save() {
     sidebarRef.value?.querySelector('input:not(:disabled)')?.focus()
     return
   }
+  submitted = normalized
   emit('save', normalized, photoFile.value)
 }
 

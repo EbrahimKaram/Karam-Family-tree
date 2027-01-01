@@ -38,6 +38,21 @@ export function validatePerson(person) {
   return ''
 }
 
+/**
+ * The record changed while its form was open: take the new values but keep
+ * what the user typed. `conflict` means both sides changed the same field.
+ */
+export function mergePersonForm(form, loaded, latest) {
+  const merged = { ...latest }
+  let conflict = false
+  for (const key of Object.keys(form)) {
+    if (form[key] === loaded[key]) continue
+    if (latest[key] !== loaded[key] && latest[key] !== form[key]) conflict = true
+    merged[key] = form[key]
+  }
+  return { form: merged, conflict }
+}
+
 export function personMaidenName(person) {
   if (person?.gender !== 'Female') return ''
   return person?.maiden_name || person?.maiden_name_ar || ''

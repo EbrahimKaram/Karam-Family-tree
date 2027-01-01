@@ -94,14 +94,15 @@ describe('supabaseRepository', () => {
     expect(await repo.load()).toBeNull()
   })
 
-  it('upserts rows and deletes remote orphans on save', async () => {
+  it('upserts rows and deletes removed rows on save', async () => {
     vi.useFakeTimers()
     try {
       const client = fakeClient({
-        people: [personRow('gone')],
+        people: [personRow('gone'), personRow('p2')],
         marriages: [{ id: 'm-gone', person_a_id: 'gone', person_b_id: 'p2', marriage_date: null, notes: '' }]
       })
       const repo = createSupabaseRepository(client)
+      await repo.load()
       const saving = repo.save({
         people: [{ id: 'p1', first_name: 'A', gender: 'Female', birthday: '', father_id: null, mother_id: null, national_id: '', last_name: '', first_name_ar: '', last_name_ar: '', maiden_name: 'Haddad', maiden_name_ar: 'حداد', religion: '', registration: '', notes: '', photo_url: '' }],
         marriages: []
@@ -181,6 +182,125 @@ describe('supabaseRepository', () => {
 
   it('requires a client', () => {
     expect(() => createSupabaseRepository(null)).toThrow(/not configured/i)
+  })
+
+  const ids = (rows) => rows.map(r => r.id).sort()
+
+  it('never deletes rows another editor added', async () => {
+    vi.useFakeTimers()
+    try {
+      const client = fakeClient({ people: [personRow('p1')], marriages: [] })
+      const repo = createSupabaseRepository(client)
+      const snap = await repo.load()
+      client.tables.people.push(personRow('theirs'))
+      snap.people[0].notes = 'mine'
+      const saving = repo.save(snap)
+      await vi.runAllTimersAsync()
+      await saving
+      expect(ids(client.tables.people)).toEqual(['p1', 'theirs'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps unsent changes when a realtime reload arrives before the save', async () => {
+    vi.useFakeTimers()
+    try {
+      const client = fakeClientWithRealtime({ people: [personRow('p1'), personRow('p2')], marriages: [] })
+      const repo = createSupabaseRepository(client)
+      const snap = await repo.load()
+      let seen
+      const stop = repo.subscribe((next) => { seen = next })
+
+      snap.people = [{ ...snap.people[0], notes: 'mine' }]
+      const saving = repo.save(snap)
+      client.tables.people.push(personRow('theirs'))
+      client.reloads[0]()
+      await vi.advanceTimersByTimeAsync(200)
+      expect(ids(seen.people)).toEqual(['p1', 'theirs'])
+      expect(seen.people.find(p => p.id === 'p1').notes).toBe('mine')
+
+      await vi.runAllTimersAsync()
+      await saving
+      expect(ids(client.tables.people)).toEqual(['p1', 'theirs'])
+      expect(client.tables.people.find(p => p.id === 'p1').notes).toBe('mine')
+      stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('resends changes after a network failure, but not rejected ones', async () => {
+    vi.useFakeTimers()
+    try {
+      const client = fakeClient({ people: [personRow('p1'), personRow('p2')], marriages: [] })
+      const realFrom = client.from
+      let failure = null
+      client.from = (table) => {
+        const query = realFrom(table)
+        const upsert = query.upsert
+        query.upsert = async (rows) => (failure ? { error: failure } : upsert(rows))
+        return query
+      }
+      const repo = createSupabaseRepository(client)
+      const snap = await repo.load()
+      const saveAndFlush = async () => {
+        const result = repo.save(snap).then(() => 'ok', () => 'failed')
+        await vi.runAllTimersAsync()
+        return result
+      }
+      const notes = (id) => client.tables.people.find(p => p.id === id).notes
+
+      failure = { message: 'fetch failed' }
+      snap.people[0].notes = 'offline edit'
+      expect(await saveAndFlush()).toBe('failed')
+      failure = null
+      expect(await saveAndFlush()).toBe('ok')
+      expect(notes('p1')).toBe('offline edit')
+
+      failure = { message: 'violates check constraint', code: '23514' }
+      snap.people[0].notes = 'rejected edit'
+      expect(await saveAndFlush()).toBe('failed')
+      failure = null
+      snap.people[1].notes = 'later edit'
+      expect(await saveAndFlush()).toBe('ok')
+      expect(notes('p1')).toBe('offline edit')
+      expect(notes('p2')).toBe('later edit')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('reloads on every (re)subscribe and retries a failed reload', async () => {
+    vi.useFakeTimers()
+    try {
+      const client = fakeClient({ people: [personRow('p1')], marriages: [] })
+      let onStatus
+      client.channel = () => ({
+        on() { return this },
+        subscribe(cb) { onStatus = cb; return this }
+      })
+      const seen = []
+      const stop = createSupabaseRepository(client).subscribe((snap) => seen.push(snap))
+
+      onStatus('SUBSCRIBED')
+      await vi.advanceTimersByTimeAsync(200)
+      onStatus('CHANNEL_ERROR')
+      client.tables.people.push(personRow('missed'))
+      const realFrom = client.from
+      client.from = () => ({ select: async () => ({ data: null, error: { message: 'offline' } }) })
+      onStatus('SUBSCRIBED')
+      await vi.advanceTimersByTimeAsync(200)
+      expect(seen.length).toBe(1)
+
+      client.from = realFrom
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(seen.length).toBe(2)
+      expect(seen[1].people.map(p => p.id)).toEqual(['p1', 'missed'])
+      stop()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('coalesces realtime changes into one reload', async () => {

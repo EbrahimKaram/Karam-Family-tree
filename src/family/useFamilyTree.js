@@ -1,6 +1,7 @@
 import { ref, computed } from 'vue'
 import seedData from '../data/people.json'
 import { localRepository } from './localRepository'
+import { diffState, mergeRecords, revertChange } from './history'
 import './repository'
 
 const HISTORY_LIMIT = 50
@@ -24,13 +25,21 @@ let activeCanEdit = defaultCanEdit
 // Composable stays UI-agnostic: it never calls alert()/confirm() itself.
 const lastError = ref('')
 
+// 'idle' | 'loading' | 'ready' | 'error'. Nothing may be edited or saved
+// unless 'ready', or an empty tree would be written over the stored one.
+const loadState = ref('idle')
+// Bumped by unload() so a slow, superseded load() is ignored.
+let loadGeneration = 0
+
 // ── Undo ────────────────────────────────────────────────────────────────
-// Snapshot-based; covers people + marriages. collapsedIds/selection are
-// view state and intentionally excluded. Every persist() pushes the whole
-// snapshot through the active repository, so undo/redo automatically sync
-// (remote included) — no separate op-log needed at this scale.
+// Each entry holds only the records one user action changed (people +
+// marriages; collapsedIds/selection are view state). Remote changes are never
+// recorded, so undo can't revert them. Every persist() pushes the whole
+// snapshot through the active repository, so undo/redo automatically sync.
 const past = ref([])
 const future = ref([])
+// State captured before an action; persist() turns it into a history entry.
+let changeStart = null
 
 const canUndo = computed(() => past.value.length > 0)
 const canRedo = computed(() => future.value.length > 0)
@@ -42,60 +51,89 @@ function snapshot() {
   }
 }
 
+/** Call before mutating; persist() then records what the action changed. */
 function pushHistory() {
-  past.value.push(snapshot())
+  changeStart = snapshot()
+}
+
+function commitChange() {
+  if (!changeStart) return
+  const change = diffState(changeStart, snapshot())
+  changeStart = null
+  if (!change) return
+  past.value.push(change)
   if (past.value.length > HISTORY_LIMIT) past.value.shift()
   future.value = []
 }
 
-function restore(snap) {
-  people.value = JSON.parse(JSON.stringify(snap.people))
-  marriages.value = JSON.parse(JSON.stringify(snap.marriages))
+function dropMissingSelection() {
   if (selectedPersonId.value && !people.value.some(p => p.id === selectedPersonId.value)) {
     selectedPersonId.value = null
+    return true
   }
-  persist()
+  return false
 }
 
-function undo() {
-  if (!canUndo.value) return false
+/** Revert the newest change in `from`, recording its inverse in `to`. */
+function step(from, to) {
+  if (!from.value.length) return false
   if (!requireEdit('read-only')) return false
-  future.value.push(snapshot())
-  restore(past.value.pop())
-  return true
+  while (from.value.length) {
+    const before = snapshot()
+    const after = revertChange(snapshot(), from.value.pop())
+    const inverse = diffState(before, after)
+    // Nothing left to revert: those records were since changed elsewhere.
+    if (!inverse) continue
+    to.value.push(inverse)
+    people.value = JSON.parse(JSON.stringify(after.people))
+    marriages.value = JSON.parse(JSON.stringify(after.marriages))
+    dropMissingSelection()
+    persist()
+    return true
+  }
+  lastError.value = 'Those records were changed elsewhere, so there is nothing to revert.'
+  return false
 }
 
-function redo() {
-  if (!canRedo.value) return false
-  if (!requireEdit('read-only')) return false
-  past.value.push(snapshot())
-  restore(future.value.pop())
-  return true
-}
+const undo = () => step(past, future)
+const redo = () => step(future, past)
 
 function clearHistory() {
+  changeStart = null
   past.value = []
   future.value = []
 }
 
-let _nextId = 1000
+// Random so two editors can never mint the same ID. getRandomValues (unlike
+// randomUUID) also works over plain http, e.g. a dev server on the LAN.
+function randomId(prefix) {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return prefix + Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
+}
 
 function nextId() {
-  return 'p' + (_nextId++)
+  return randomId('p')
 }
 
 function nextMarriageId() {
-  return 'm' + (_nextId++)
+  return randomId('m')
 }
 
 function requireEdit(action = 'edit') {
-  if (activeCanEdit.value) return true
-  lastError.value = `You don't have permission to ${action}. Ask an editor for access.`
-  return false
+  if (!activeCanEdit.value) {
+    lastError.value = `You don't have permission to ${action}. Ask an editor for access.`
+    return false
+  }
+  if (loadState.value !== 'ready') {
+    lastError.value = 'The family tree has not loaded yet.'
+    return false
+  }
+  return true
 }
 
 /** Fire-and-forget persist: mutations stay sync, storage errors surface. */
 function persist() {
+  commitChange()
   const snap = snapshot()
   activeRepository.save(snap).catch((e) => {
     lastError.value = e && e.message ? e.message : 'Could not save.'
@@ -103,23 +141,15 @@ function persist() {
 }
 
 // ── realtime / multi-tab ────────────────────────────────────────────────
-// External snapshots replace local state (undoable, redo cleared). Echo
-// guard: identical payloads are ignored so our own save() never loops.
+// External snapshots are merged record by record, so an echo of our own save
+// changes nothing. They are not part of undo history.
 let stopSync = null
 
 function applyRemote(snap) {
   if (!snap || !Array.isArray(snap.people) || !Array.isArray(snap.marriages)) return
-  const same =
-    JSON.stringify(snap.people) === JSON.stringify(people.value) &&
-    JSON.stringify(snap.marriages) === JSON.stringify(marriages.value)
-  if (same) return
-  pushHistory()
-  future.value = []
-  people.value = JSON.parse(JSON.stringify(snap.people))
-  marriages.value = JSON.parse(JSON.stringify(snap.marriages))
-  if (selectedPersonId.value && !people.value.some(p => p.id === selectedPersonId.value)) {
-    selectedPersonId.value = null
-  }
+  people.value = mergeRecords(people.value, snap.people)
+  marriages.value = mergeRecords(marriages.value, snap.marriages)
+  if (dropMissingSelection()) lastError.value = 'The selected person was deleted elsewhere.'
 }
 
 function startSync() {
@@ -133,38 +163,49 @@ function stopSyncing() {
   stopSync = null
 }
 
+/** Drop the loaded tree and its live subscription (e.g. on sign-out). */
+function unload() {
+  loadGeneration++
+  stopSyncing()
+  loadState.value = 'idle'
+  people.value = []
+  marriages.value = []
+  selectedPersonId.value = null
+  clearHistory()
+}
+
 export function useFamilyTree(deps = {}) {
   if (deps.repository) {
     activeRepository = deps.repository
-    stopSyncing()
+    unload()
   }
   if (deps.canEdit) activeCanEdit = deps.canEdit
 
   async function loadData() {
-    stopSyncing()
+    unload()
+    const generation = loadGeneration
+    loadState.value = 'loading'
+    lastError.value = ''
     let stored = null
     try {
       stored = await activeRepository.load()
     } catch (e) {
+      if (generation !== loadGeneration) return false
+      // A failed read is not an empty tree: never seed or save from here.
+      loadState.value = 'error'
       lastError.value = e && e.message ? e.message : 'Could not load data.'
+      return false
     }
+    if (generation !== loadGeneration) return false
+    loadState.value = 'ready'
     if (stored) {
       people.value = stored.people || []
       marriages.value = stored.marriages || []
     } else {
       loadSeedData(activeCanEdit.value)
     }
-    clearHistory()
-    // Set next ID counter above any existing IDs
-    const allIds = [
-      ...people.value.map(p => p.id),
-      ...marriages.value.map(m => m.id)
-    ]
-    allIds.forEach(id => {
-      const num = parseInt(String(id || '').replace(/\D/g, ''), 10)
-      if (!isNaN(num) && num >= _nextId) _nextId = num + 1
-    })
     startSync()
+    return true
   }
 
   function loadSeedData(shouldPersist = true) {
@@ -468,9 +509,11 @@ export function useFamilyTree(deps = {}) {
     // call only — later calls reuse the already-active ref.
     canEdit: activeCanEdit,
     lastError,
+    loadState,
     canUndo,
     canRedo,
     loadData,
+    unload,
     resetToSeed,
     updatePerson,
     addPerson,
