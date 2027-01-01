@@ -31,6 +31,7 @@ import { createBackdrop } from '../tree/backdrop'
 import { buildPersonCard } from '../tree/personCard'
 import { personDisplayName } from '../family/personForm'
 import { C } from '../tree/palette'
+import { familyBarSpan } from '../tree/linkGeometry'
 
 const props = defineProps({
   data: { type: Object, required: true },
@@ -315,30 +316,19 @@ function updateLinks() {
       // In-law bridges stay in the open space above the child cards. The
       // clamp prevents a larger lane offset from landing on a card border.
       const midY = familyBarY(py, top, L.laneDy, L.inLaw)
-      // bar center from non-dragged kids; with every kid dragged (single
-      // child) the trunk just stays vertical under the parents
-      let mn = Infinity, mx = -Infinity
-      for (const k of spanKids) { mn = Math.min(mn, k.x); mx = Math.max(mx, k.x) }
-      const barMidX = spanKids.length ? (mn + mx) / 2 : px
-      // single married child: the trunk (at px) and the child's drop (at the
-      // child's card center) need a short bridge, otherwise they hang disjoint.
-      // While a parent is dragged the bridge must NOT chase the parent —
-      // otherwise the bar stretches sideways into the long horizontal
-      // artifact. The dragged trunk already connects parent -> bar center.
-      const bridgePts = sk.map(k => k.x)
-      if (!parentDragged && sk.length === 1 && Math.abs(sk[0].x - px) > 0.5) bridgePts.push(px)
+      // The bar must include the trunk x-coordinate. Uneven child subtree
+      // widths can otherwise put the child-span midpoint away from the
+      // parents, which turns the trunk into a diagonal.
+      const barSpan = familyBarSpan(px, sk.map(k => k.x))
       // a dragged single child already connects via its straight drop —
       // the bridge would just chase it, so hide it while dragged
-      const drawBridge = bridgePts.length > 1
+      const drawBridge = !!barSpan
         && !(sk.length === 1 && dragged && sk[0].id === dragged)
-      // at rest the trunk lands on the bridge's parent-side end (px), keeping
-      // it vertical; when a parent is dragged it eases toward the bar center
-      const trunkRestX = (drawBridge && sk.length === 1) ? px : barMidX
       // bridge jumps: an in-law connector hops over (arcs across) any line
       // not associated with it instead of touching it
       let jumpXs = []
       if (L.inLaw && drawBridge) {
-        const jx1 = Math.min(...bridgePts), jx2 = Math.max(...bridgePts)
+        const [jx1, jx2] = barSpan
         const jset = new Set()
         for (const od of linkDraws) {
           const L2 = od.L
@@ -380,11 +370,11 @@ function updateLinks() {
           const sourceY = s && s.el ? coupleJunctionY : (dSp ? dSp.y : py)
           sg.el.attr('opacity', 0.9 * (1 - sg.fade))
             .attr('x1', lerp(px, sourceX, t)).attr('y1', lerp(py, sourceY, t))
-            .attr('x2', lerp(trunkRestX, barMidX, t)).attr('y2', midY)
+            .attr('x2', px).attr('y2', midY)
         } else if (sg.kind === 'bar') {
           if (!drawBridge) { sg.el.attr('opacity', 0); continue }
           sg.el.attr('opacity', 0.9)
-          const bbx1 = Math.min(...bridgePts), bbx2 = Math.max(...bridgePts)
+          const [bbx1, bbx2] = barSpan
           if (sg.el.node().tagName === 'path') {
             // in-law bar: straight run with a hop (bridge jump) over each
             // unrelated line it crosses
@@ -901,14 +891,12 @@ function render() {
         .attr('x2', parentX).attr('y2', midY)
         .attr('stroke', C.link).attr('stroke-width', 2).attr('opacity', 0.85)
 
-      // horizontal bar spanning all children — and, for a single married child,
-      // the short bridge from the trunk (parentX) to the child's drop, which
-      // would otherwise hang disjoint from the trunk.
+      // horizontal bar spanning every child and the parent trunk, even when
+      // unequal subtree widths place the child extents off-center.
       // In-law bars hop over (bridge-jump) any unrelated line they cross.
-      const barXs = children.map(c => c.x)
-      if (barXs.length === 1 && Math.abs(barXs[0] - parentX) > 0.5) barXs.push(parentX)
-      if (barXs.length > 1) {
-        const bbx1 = Math.min(...barXs), bbx2 = Math.max(...barXs)
+      const barSpan = familyBarSpan(parentX, children.map(c => c.x))
+      if (barSpan) {
+        const [bbx1, bbx2] = barSpan
         if (link.inLaw) {
           const jset = new Set()
           for (const o of links) {
