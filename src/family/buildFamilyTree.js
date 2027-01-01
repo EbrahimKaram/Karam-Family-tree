@@ -20,11 +20,12 @@
   * parents instead of one spouse being pulled out of their parents' tree.
   */
 import { collapseScale, hiddenDescendantCount } from './collapseScale'
+import { BASE_CARD_HEIGHT, personCardLayout } from './personCardLayout'
 export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
   if (!people.length) return { nodes: [], links: [], totalWidth: 0, totalHeight: 0 }
 
   const NODE_W = 160
-  const NODE_H = 120
+  const NODE_H = BASE_CARD_HEIGHT
   const COUPLE_GAP = 50
   const LEVEL_H = 200
   const SIBLING_GAP = 50
@@ -154,6 +155,8 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
 
   const hw = NODE_W / 2
   const hh = NODE_H / 2
+  const cardHeightFor = person => personCardLayout(person).height
+  const cardHalfHeightFor = (person, scale = 1) => cardHeightFor(person) * scale / 2
 
   // CodeFlower-style growth: how many person-cards each collapsed unit
   // absorbed, + scale. Identical for both spouses so the father and
@@ -203,6 +206,7 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
         isPrimary,
         hiddenCount: unit.hiddenCount,
         collapseScale: unit.collapseScale,
+        cardHeight: cardHeightFor(person),
         // Badge lives inside the primary card's scaled <g>, so its local
         // x must be pre-divided by s: global = personX + local * s = cx.
         // (Without this the offset overshoots and the badge drifts under
@@ -234,9 +238,16 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
         // keep the visual gap constant when parent/children are grown:
         // child row drops by the extra half-heights on both sides
         const ps = unit.collapseScale || 1
-        let maxKidS = 1
-        for (const k of kids) maxKidS = Math.max(maxKidS, k.collapseScale || 1)
-        const childY = cy + LEVEL_H + hh * (ps - 1) + hh * (maxKidS - 1)
+        const parentHalfHeight = unit.spouse
+          ? Math.max(cardHalfHeightFor(unit.person, ps), cardHalfHeightFor(unit.spouse, ps))
+          : cardHalfHeightFor(unit.person, ps)
+        const maxKidHalfHeight = Math.max(...kids.map(k => {
+          const child = k.spouse && k.parentChildId === k.spouse.id ? k.spouse : k.person
+          return cardHalfHeightFor(child, k.collapseScale || 1)
+        }))
+        const childY = cy + LEVEL_H
+          + parentHalfHeight - hh
+          + maxKidHalfHeight - hh
         const childConnections = []
         const kidIds = []
         kids.forEach((child, i) => {
@@ -248,7 +259,13 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
               : childCx - child.halfSep
           }
           const cs = child.collapseScale || 1
-          childConnections.push({ x: childConnectX, y: childY - hh * cs })
+          const connectedPerson = child.spouse && child.parentChildId === child.spouse.id
+            ? child.spouse
+            : child.person
+          childConnections.push({
+            x: childConnectX,
+            y: childY - cardHalfHeightFor(connectedPerson, cs)
+          })
           kidIds.push(child.parentChildId || child.person.id)
           layoutUnit(child, childCx, childY, depth + 1)
           startX += kidWs[i] + SIBLING_GAP
@@ -256,7 +273,7 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
         links.push({
           type: 'family',
           parentX: cx,
-          parentY: cy + hh * ps,
+          parentY: cy + parentHalfHeight,
           coupleY: unit.spouse ? cy : null,
           children: childConnections,
           pId: unit.person.id,
@@ -359,9 +376,15 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
     links.push({
       type: 'family',
       parentX,
-      parentY: pNode.y + hh * (pNode.collapseScale || 1),
+      parentY: pNode.y + Math.max(
+        cardHalfHeightFor(inLaw.person, pNode.collapseScale || 1),
+        inLaw.spouse ? cardHalfHeightFor(inLaw.spouse, pNode.collapseScale || 1) : 0
+      ),
       coupleY: sNode ? pNode.y : null,
-      children: [{ x: childNode.x, y: childNode.y - hh * (childNode.collapseScale || 1) }],
+      children: [{
+        x: childNode.x,
+        y: childNode.y - childNode.cardHeight * (childNode.collapseScale || 1) / 2
+      }],
       pId: inLaw.person.id,
       sId: inLaw.spouse ? inLaw.spouse.id : null,
       kidIds: [u.inLawChildId],
@@ -371,7 +394,12 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
   }
 
   let totalHeight = 0
-  for (const n of nodes) totalHeight = Math.max(totalHeight, n.y + hh * (n.collapseScale || 1))
+  for (const n of nodes) {
+    totalHeight = Math.max(
+      totalHeight,
+      n.y + n.cardHeight * (n.collapseScale || 1) / 2
+    )
+  }
   totalHeight += LEVEL_H - hh
 
   return {

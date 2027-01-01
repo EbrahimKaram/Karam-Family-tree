@@ -132,6 +132,23 @@ describe('buildFamilyTree', () => {
     expect(gap).toBeCloseTo(80, 0)
   })
 
+  it('grows only the card whose name wraps', () => {
+    const people = [
+      person('parent', { first_name: 'Marie Therese', last_name: 'Hobeika' }),
+      person('child', { father_id: 'parent' })
+    ]
+    const r = buildFamilyTree(people, [])
+    const parent = r.nodes.find(node => node.id === 'parent')
+    const child = r.nodes.find(node => node.id === 'child')
+    const family = r.links.find(link => link.type === 'family')
+
+    expect(r.nodeHeight).toBe(120)
+    expect(parent.cardHeight).toBe(132)
+    expect(child.cardHeight).toBe(120)
+    expect(family.parentY).toBe(parent.y + 66)
+    expect(family.children[0].y).toBe(child.y - 60)
+  })
+
   it('renders only the first concurrent marriage (single-spouse model)', () => {
     // A person with two live marriages: the layout pairs the first one;
     // the second marriage gets no link. The composable guards prevent
