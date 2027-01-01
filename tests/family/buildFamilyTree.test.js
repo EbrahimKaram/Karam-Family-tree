@@ -164,4 +164,25 @@ describe('buildFamilyTree', () => {
     expect(inLaw.length).toBe(1)
     expect(inLaw[0].laneDy).toBeGreaterThan(0)
   })
+
+  it('connects parents of the spouse to the spouse card', () => {
+    const people = [
+      person('dad'),
+      person('mom', { gender: 'Female' }),
+      person('primary'),
+      person('spouse', { father_id: 'dad', mother_id: 'mom', gender: 'Female' })
+    ]
+    const marriages = [
+      marriage('m1', 'dad', 'mom'),
+      marriage('m2', 'primary', 'spouse')
+    ]
+    const r = buildFamilyTree(people, marriages, new Set())
+    const family = r.links.find(link =>
+      link.type === 'family' && link.kidIds.includes('spouse')
+    )
+    const spouse = r.nodes.find(node => node.id === 'spouse')
+
+    expect(family.children[0].x).toBe(spouse.x)
+    expect(family.kidIds).toEqual(['spouse'])
+  })
 })

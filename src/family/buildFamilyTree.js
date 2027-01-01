@@ -80,6 +80,7 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
     const unit = {
       person: p, spouse, marriage,
       children: [], parentUnit: null,
+      parentChildId: null,
       inLawUnit: null, inLawChildId: null, claimedAsInLaw: false,
       hasChildren: false, isCollapsed: false, collapseId: p.id
     }
@@ -124,6 +125,9 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
       }
     } else {
       primaryKey = pkP || pkS
+    }
+    if (primaryKey) {
+      unit.parentChildId = primaryKey === pkP ? unit.person.id : unit.spouse?.id || unit.person.id
     }
     if (primaryKey) {
       const parentUnit = personToUnit.get(parentKeyIds(primaryKey)[0])
@@ -237,10 +241,15 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
         const kidIds = []
         kids.forEach((child, i) => {
           const childCx = startX + kidWs[i] / 2
-          const childConnectX = child.spouse ? (childCx - child.halfSep) : childCx
+          let childConnectX = childCx
+          if (child.spouse) {
+            childConnectX = child.parentChildId === child.spouse.id
+              ? childCx + child.halfSep
+              : childCx - child.halfSep
+          }
           const cs = child.collapseScale || 1
           childConnections.push({ x: childConnectX, y: childY - hh * cs })
-          kidIds.push(child.person.id)
+          kidIds.push(child.parentChildId || child.person.id)
           layoutUnit(child, childCx, childY, depth + 1)
           startX += kidWs[i] + SIBLING_GAP
         })
