@@ -9,21 +9,37 @@ import { getSupabaseClient } from '../lib/supabaseClient'
  * - 'local'  — no Supabase credentials. Single user, full access, banner shown.
  * - 'remote' — Supabase session plus a viewer/editor role required to access
  *   the tree. A database trigger grants Karam Google users viewer access.
- *   RLS enforces this server-side; canEdit is UX-only.
+ *   RLS enforces this server-side; canEdit also reflects the current
+ *   editor/viewer interaction mode.
  */
 const user = ref(null)
 const role = ref(null) // 'viewer' | 'editor' | null (null = unknown/signed out)
 const authReady = ref(false)
 const authError = ref('')
 const mode = ref(isSupabaseConfigured() ? 'remote' : 'local')
+const interactionMode = ref('editor')
 
 const canEdit = computed(() =>
-  mode.value === 'local' ? true : role.value === 'editor'
+  (mode.value === 'local' || role.value === 'editor') &&
+  interactionMode.value === 'editor'
 )
 const canView = computed(() =>
   mode.value === 'local' || role.value === 'viewer' || role.value === 'editor'
 )
+const canSwitchInteractionMode = computed(() => role.value === 'editor')
 const isSignedIn = computed(() => mode.value === 'local' || !!user.value)
+
+function setInteractionMode(nextMode) {
+  if (nextMode === 'viewer') {
+    interactionMode.value = 'viewer'
+    return true
+  }
+  if (nextMode === 'editor' && canSwitchInteractionMode.value) {
+    interactionMode.value = 'editor'
+    return true
+  }
+  return false
+}
 
 export function getOAuthRedirectUrl(
   pageUrl = window.location.href,
@@ -104,6 +120,9 @@ export function useAuth() {
     authError,
     canEdit,
     canView,
+    interactionMode,
+    canSwitchInteractionMode,
+    setInteractionMode,
     isSignedIn,
     init,
     refreshRole,

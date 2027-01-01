@@ -19,7 +19,12 @@
       </button>
     </template>
     <template v-else>
-      <span class="auth-pill" :class="role || 'viewer'" :title="roleTitle">
+      <span
+        v-if="!canSwitchInteractionMode"
+        class="auth-pill"
+        :class="role || 'viewer'"
+        :title="roleTitle"
+      >
         {{ role === 'editor' ? 'Editor' : 'Viewer' }}
       </span>
       <span class="auth-email">{{ user.email }}</span>
@@ -32,7 +37,14 @@
 import { computed } from 'vue'
 import { useAuth } from './useAuth'
 
-const { user, role, mode, signInWithGoogle, signOut } = useAuth()
+const {
+  user,
+  role,
+  mode,
+  canSwitchInteractionMode,
+  signInWithGoogle,
+  signOut
+} = useAuth()
 
 const roleTitle = computed(() =>
   role.value === 'editor'

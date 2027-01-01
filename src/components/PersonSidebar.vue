@@ -3,17 +3,17 @@
     ref="sidebarRef"
     class="sidebar"
     tabindex="-1"
-    aria-labelledby="person-editor-title"
+    aria-labelledby="person-panel-title"
     @click.stop
     @keydown.esc.stop.prevent="requestClose"
   >
     <div class="sidebar-header">
-      <h2 id="person-editor-title">{{ isNew ? 'New Person' : 'Edit Person' }}</h2>
-      <button ref="closeRef" class="close-btn" type="button" aria-label="Close person editor" @click="requestClose">&times;</button>
+      <h2 id="person-panel-title">{{ panelTitle }}</h2>
+      <button ref="closeRef" class="close-btn" type="button" :aria-label="'Close ' + panelTitle.toLowerCase()" @click="requestClose">&times;</button>
     </div>
 
     <div class="sidebar-body">
-      <p v-if="!editable" class="empty">Read-only — you have viewer access.</p>
+      <p v-if="!editable" class="empty">Viewer mode — editing is disabled.</p>
       <fieldset :disabled="!editable || saving" class="fields">
       <section class="field-group">
         <h3>English Name</h3>
@@ -176,6 +176,9 @@ const closeRef = ref(null)
 const photoInput = ref(null)
 const photoFile = ref(null)
 const remoteConflict = ref(false)
+const panelTitle = computed(() =>
+  props.isNew ? 'New Person' : props.editable ? 'Edit Person' : 'View Person'
+)
 // What Save last emitted, to tell our own update from someone else's.
 let submitted = null
 
