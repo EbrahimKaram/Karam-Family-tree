@@ -345,6 +345,11 @@ const selectedPerson = computed(() => {
 
 const isNewPerson = computed(() => Boolean(draftPerson.value))
 
+// A person deleted elsewhere takes the editor with it, typed changes included.
+watch(selectedPerson, (person) => {
+  if (!person) editorDirty.value = false
+})
+
 const selectedMarriages = computed(() => {
   if (!selectedPersonId.value || draftPerson.value) return []
   return getMarriagesForPerson(selectedPersonId.value)

@@ -65,7 +65,8 @@ URL Configuration**.
 - At runtime the app loads from the active backend (Supabase when configured,
   else localStorage `karam-family-tree` key), falling back to the seed file.
   In localStorage mode, **Reset Data** in the top bar restores the seed; it is
-  hidden when Supabase is configured. Undo/Redo covers all edits.
+  hidden when Supabase is configured. Undo/Redo covers your own edits, never
+  changes made by other editors or tabs.
 - Raw Excel registers must stay out of git (see `.gitignore` — real national
   IDs are PII). `data/convert_excel_to_json.py` is a starting-point converter
   (its output schema does not yet match the app's — adapt it before using).

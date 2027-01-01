@@ -1,6 +1,7 @@
 import { ref, computed } from 'vue'
 import seedData from '../data/people.json'
 import { localRepository } from './localRepository'
+import { diffState, mergeRecords, revertChange } from './history'
 import './repository'
 
 const HISTORY_LIMIT = 50
@@ -31,12 +32,14 @@ const loadState = ref('idle')
 let loadGeneration = 0
 
 // ── Undo ────────────────────────────────────────────────────────────────
-// Snapshot-based; covers people + marriages. collapsedIds/selection are
-// view state and intentionally excluded. Every persist() pushes the whole
-// snapshot through the active repository, so undo/redo automatically sync
-// (remote included) — no separate op-log needed at this scale.
+// Each entry holds only the records one user action changed (people +
+// marriages; collapsedIds/selection are view state). Remote changes are never
+// recorded, so undo can't revert them. Every persist() pushes the whole
+// snapshot through the active repository, so undo/redo automatically sync.
 const past = ref([])
 const future = ref([])
+// State captured before an action; persist() turns it into a history entry.
+let changeStart = null
 
 const canUndo = computed(() => past.value.length > 0)
 const canRedo = computed(() => future.value.length > 0)
@@ -48,38 +51,55 @@ function snapshot() {
   }
 }
 
+/** Call before mutating; persist() then records what the action changed. */
 function pushHistory() {
-  past.value.push(snapshot())
+  changeStart = snapshot()
+}
+
+function commitChange() {
+  if (!changeStart) return
+  const change = diffState(changeStart, snapshot())
+  changeStart = null
+  if (!change) return
+  past.value.push(change)
   if (past.value.length > HISTORY_LIMIT) past.value.shift()
   future.value = []
 }
 
-function restore(snap) {
-  people.value = JSON.parse(JSON.stringify(snap.people))
-  marriages.value = JSON.parse(JSON.stringify(snap.marriages))
+function dropMissingSelection() {
   if (selectedPersonId.value && !people.value.some(p => p.id === selectedPersonId.value)) {
     selectedPersonId.value = null
+    return true
   }
-  persist()
+  return false
 }
 
-function undo() {
-  if (!canUndo.value) return false
+/** Revert the newest change in `from`, recording its inverse in `to`. */
+function step(from, to) {
+  if (!from.value.length) return false
   if (!requireEdit('read-only')) return false
-  future.value.push(snapshot())
-  restore(past.value.pop())
-  return true
+  while (from.value.length) {
+    const before = snapshot()
+    const after = revertChange(snapshot(), from.value.pop())
+    const inverse = diffState(before, after)
+    // Nothing left to revert: those records were since changed elsewhere.
+    if (!inverse) continue
+    to.value.push(inverse)
+    people.value = JSON.parse(JSON.stringify(after.people))
+    marriages.value = JSON.parse(JSON.stringify(after.marriages))
+    dropMissingSelection()
+    persist()
+    return true
+  }
+  lastError.value = 'Those records were changed elsewhere, so there is nothing to revert.'
+  return false
 }
 
-function redo() {
-  if (!canRedo.value) return false
-  if (!requireEdit('read-only')) return false
-  past.value.push(snapshot())
-  restore(future.value.pop())
-  return true
-}
+const undo = () => step(past, future)
+const redo = () => step(future, past)
 
 function clearHistory() {
+  changeStart = null
   past.value = []
   future.value = []
 }
@@ -113,6 +133,7 @@ function requireEdit(action = 'edit') {
 
 /** Fire-and-forget persist: mutations stay sync, storage errors surface. */
 function persist() {
+  commitChange()
   const snap = snapshot()
   activeRepository.save(snap).catch((e) => {
     lastError.value = e && e.message ? e.message : 'Could not save.'
@@ -120,23 +141,15 @@ function persist() {
 }
 
 // ── realtime / multi-tab ────────────────────────────────────────────────
-// External snapshots replace local state (undoable, redo cleared). Echo
-// guard: identical payloads are ignored so our own save() never loops.
+// External snapshots are merged record by record, so an echo of our own save
+// changes nothing. They are not part of undo history.
 let stopSync = null
 
 function applyRemote(snap) {
   if (!snap || !Array.isArray(snap.people) || !Array.isArray(snap.marriages)) return
-  const same =
-    JSON.stringify(snap.people) === JSON.stringify(people.value) &&
-    JSON.stringify(snap.marriages) === JSON.stringify(marriages.value)
-  if (same) return
-  pushHistory()
-  future.value = []
-  people.value = JSON.parse(JSON.stringify(snap.people))
-  marriages.value = JSON.parse(JSON.stringify(snap.marriages))
-  if (selectedPersonId.value && !people.value.some(p => p.id === selectedPersonId.value)) {
-    selectedPersonId.value = null
-  }
+  people.value = mergeRecords(people.value, snap.people)
+  marriages.value = mergeRecords(marriages.value, snap.marriages)
+  if (dropMissingSelection()) lastError.value = 'The selected person was deleted elsewhere.'
 }
 
 function startSync() {

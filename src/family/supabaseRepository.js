@@ -25,6 +25,7 @@ const PHOTO_EXTENSIONS = {
 }
 const SAVE_DEBOUNCE_MS = 800
 const REALTIME_RELOAD_DEBOUNCE_MS = 200
+const RELOAD_RETRY_MS = 5000
 
 const PERSON_COLUMNS = [
   'id', 'national_id', 'first_name', 'last_name', 'first_name_ar',
@@ -258,7 +259,8 @@ export function createSupabaseRepository(client) {
           const snap = await fetchSnapshot()
           if (!stopped) cb(snap)
         } catch {
-          // transient realtime hiccup: keep local state, next event retries
+          // keep local state and try again, or missed changes stay missed
+          if (!stopped) reloadTimer = setTimeout(reload, RELOAD_RETRY_MS)
         } finally {
           reloading = false
           if (reloadQueued && !stopped) {
@@ -273,10 +275,14 @@ export function createSupabaseRepository(client) {
         reloadTimer = setTimeout(reload, REALTIME_RELOAD_DEBOUNCE_MS)
       }
       const channel = client
-        .channel('family-tree')
+        // wait: report SUBSCRIBED only once changes are really streaming
+        .channel('family-tree', { config: { postgres_changes_options: { wait: true } } })
         .on('postgres_changes', { event: '*', schema: 'public', table: PEOPLE_TABLE }, scheduleReload)
         .on('postgres_changes', { event: '*', schema: 'public', table: MARRIAGES_TABLE }, scheduleReload)
-        .subscribe()
+        // every join and rejoin: fetch what changed while we weren't listening
+        .subscribe((status) => {
+          if (status === 'SUBSCRIBED') scheduleReload()
+        })
       return () => {
         stopped = true
         clearTimeout(reloadTimer)

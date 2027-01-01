@@ -271,6 +271,38 @@ describe('supabaseRepository', () => {
     }
   })
 
+  it('reloads on every (re)subscribe and retries a failed reload', async () => {
+    vi.useFakeTimers()
+    try {
+      const client = fakeClient({ people: [personRow('p1')], marriages: [] })
+      let onStatus
+      client.channel = () => ({
+        on() { return this },
+        subscribe(cb) { onStatus = cb; return this }
+      })
+      const seen = []
+      const stop = createSupabaseRepository(client).subscribe((snap) => seen.push(snap))
+
+      onStatus('SUBSCRIBED')
+      await vi.advanceTimersByTimeAsync(200)
+      onStatus('CHANNEL_ERROR')
+      client.tables.people.push(personRow('missed'))
+      const realFrom = client.from
+      client.from = () => ({ select: async () => ({ data: null, error: { message: 'offline' } }) })
+      onStatus('SUBSCRIBED')
+      await vi.advanceTimersByTimeAsync(200)
+      expect(seen.length).toBe(1)
+
+      client.from = realFrom
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(seen.length).toBe(2)
+      expect(seen[1].people.map(p => p.id)).toEqual(['p1', 'missed'])
+      stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('coalesces realtime changes into one reload', async () => {
     vi.useFakeTimers()
     try {
