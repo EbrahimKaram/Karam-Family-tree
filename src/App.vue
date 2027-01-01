@@ -57,6 +57,17 @@
 
       <div class="topbar-actions">
         <LoginButton />
+        <button
+          v-if="canSwitchInteractionMode"
+          type="button"
+          class="btn-ghost mode-toggle"
+          :class="{ active: interactionMode === 'editor' }"
+          :aria-label="interactionMode === 'editor' ? 'Switch to viewer mode' : 'Switch to editor mode'"
+          :title="interactionMode === 'editor' ? 'Browse without editing' : 'Enable editing tools'"
+          @click="toggleInteractionMode"
+        >
+          {{ interactionMode === 'editor' ? 'Editor mode' : 'Viewer mode' }}
+        </button>
         <button class="btn-ghost" @click="doUndo" :disabled="!canEdit || !canUndo" title="Undo last change">Undo</button>
         <button class="btn-ghost" @click="doRedo" :disabled="!canEdit || !canRedo" title="Redo">Redo</button>
         <button class="btn-primary" @click="onAddRootPerson" :disabled="!canEdit || loadState !== 'ready'">+ Add Person</button>
@@ -164,11 +175,21 @@ import { getSupabaseClient } from './lib/supabaseClient'
 import { createPersonDraft, personDisplayName } from './family/personForm'
 
 const auth = useAuth()
-const { user, role, mode, authReady, authError, canView } = auth
+const {
+  user,
+  role,
+  mode,
+  authReady,
+  authError,
+  canView,
+  interactionMode,
+  canSwitchInteractionMode,
+  setInteractionMode
+} = auth
 
 // Backend + permission seams: Supabase when configured, localStorage
-// otherwise. canEdit is owned by useAuth (role-driven) and shared into
-// the tree composable, so viewer/editor flips propagate everywhere.
+// otherwise. canEdit is owned by useAuth (role + interaction mode) and
+// shared into the tree composable, so mode flips propagate everywhere.
 const supabaseClient = getSupabaseClient()
 const repository = supabaseClient ? createSupabaseRepository(supabaseClient) : localRepository
 
@@ -417,6 +438,18 @@ function doRedo() {
       return
     }
     showFeedback('Change restored.', 'success')
+  })
+}
+
+function toggleInteractionMode() {
+  const nextMode = interactionMode.value === 'editor' ? 'viewer' : 'editor'
+  if (nextMode === 'editor') {
+    setInteractionMode(nextMode)
+    return
+  }
+  guardEditorTransition(() => {
+    if (isNewPerson.value) closeEditor()
+    setInteractionMode(nextMode)
   })
 }
 
@@ -770,6 +803,12 @@ function showFeedback(message, type = 'success') {
   cursor: default;
 }
 
+.mode-toggle.active {
+  color: var(--amber);
+  border-color: rgba(245, 165, 36, 0.5);
+  background: rgba(245, 165, 36, 0.1);
+}
+
 .btn-primary:disabled {
   opacity: 0.4;
   cursor: default;
@@ -892,7 +931,7 @@ function showFeedback(message, type = 'success') {
   .topbar-actions {
     grid-column: 1 / -1;
     display: grid;
-    grid-template-columns: auto repeat(4, minmax(0, 1fr));
+    grid-template-columns: auto repeat(5, minmax(0, 1fr));
     gap: 6px;
   }
   .topbar-actions :deep(.auth-box) {

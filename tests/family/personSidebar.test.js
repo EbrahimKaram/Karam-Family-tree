@@ -37,3 +37,21 @@ it('keeps typed text when the open person changes elsewhere', async () => {
   expect(el.textContent).not.toContain('changed elsewhere')
   app.unmount()
 })
+
+it('labels a read-only sidebar as view mode', () => {
+  const el = document.body.appendChild(document.createElement('div'))
+  const app = createApp({
+    render: () => h(PersonSidebar, {
+      person: { id: 'p1', first_name: 'Ann' },
+      editable: false
+    })
+  })
+  app.mount(el)
+
+  expect(el.querySelector('h2').textContent).toBe('View Person')
+  expect(el.textContent).toContain('Viewer mode')
+  expect(el.textContent).not.toContain('Edit Person')
+  expect(el.querySelector('.sidebar-actions')).toBeNull()
+
+  app.unmount()
+})

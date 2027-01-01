@@ -27,6 +27,22 @@ describe('useAuth (local mode — no Supabase credentials in test env)', () => {
     expect(auth.user.value).toBeNull()
   })
 
+  it('lets an editor switch to viewer mode without changing their role', async () => {
+    const auth = useAuth()
+    await auth.init()
+    auth.setInteractionMode('editor')
+
+    expect(auth.canSwitchInteractionMode.value).toBe(true)
+    expect(auth.setInteractionMode('viewer')).toBe(true)
+    expect(auth.interactionMode.value).toBe('viewer')
+    expect(auth.role.value).toBe('editor')
+    expect(auth.canEdit.value).toBe(false)
+    expect(auth.canView.value).toBe(true)
+
+    expect(auth.setInteractionMode('editor')).toBe(true)
+    expect(auth.canEdit.value).toBe(true)
+  })
+
   it('sign-in/out are safe no-ops without a backend', async () => {
     const auth = useAuth()
     await auth.init()
