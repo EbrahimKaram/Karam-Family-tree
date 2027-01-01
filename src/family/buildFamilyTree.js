@@ -147,6 +147,33 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
     }
   }
 
+  function connectedChild(unit) {
+    return unit.parentChildId ? peopleMap.get(unit.parentChildId) || unit.person : unit.person
+  }
+
+  function birthdayValue(unit) {
+    const birthday = connectedChild(unit).birthday
+    return typeof birthday === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(birthday.trim())
+      ? birthday.trim()
+      : null
+  }
+
+  for (const unit of units) {
+    unit.children.sort((a, b) => {
+      const aBirthday = birthdayValue(a)
+      const bBirthday = birthdayValue(b)
+      if (aBirthday && bBirthday) {
+        const dateOrder = aBirthday.localeCompare(bBirthday)
+        if (dateOrder) return dateOrder
+      } else if (aBirthday) {
+        return -1
+      } else if (bBirthday) {
+        return 1
+      }
+      return personIndex.get(connectedChild(a).id) - personIndex.get(connectedChild(b).id)
+    })
+  }
+
   // collapse state (canonical key = primary person's id, shared by spouses)
   for (const unit of units) {
     unit.hasChildren = unit.children.length > 0

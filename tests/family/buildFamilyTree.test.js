@@ -51,6 +51,44 @@ describe('buildFamilyTree', () => {
     expect(fam.parentX).toBeCloseTo((dad.x + mom.x) / 2)
   })
 
+  it('orders siblings from oldest to youngest using the connected child birthday', () => {
+    const people = [
+      person('dad'),
+      person('mom', { gender: 'Female' }),
+      person('old-spouse', { birthday: '2000-01-01' }),
+      person('young', { birthday: '1995-06-20', father_id: 'dad', mother_id: 'mom' }),
+      person('old', { birthday: '1986-07-29', father_id: 'dad', mother_id: 'mom' }),
+      person('middle', { birthday: '1990-03-10', father_id: 'dad', mother_id: 'mom' })
+    ]
+    const marriages = [
+      marriage('m1', 'dad', 'mom'),
+      marriage('m2', 'old-spouse', 'old')
+    ]
+    const r = buildFamilyTree(people, marriages, new Set())
+    const xs = ['old', 'middle', 'young'].map(id => r.nodes.find(node => node.id === id).x)
+
+    expect(xs[0]).toBeLessThan(xs[1])
+    expect(xs[1]).toBeLessThan(xs[2])
+  })
+
+  it('places siblings without birthdays to the right in their original order', () => {
+    const people = [
+      person('dad'),
+      person('mom', { gender: 'Female' }),
+      person('unknown-first', { father_id: 'dad', mother_id: 'mom' }),
+      person('young', { birthday: '1995-06-20', father_id: 'dad', mother_id: 'mom' }),
+      person('unknown-second', { father_id: 'dad', mother_id: 'mom' }),
+      person('old', { birthday: '1986-07-29', father_id: 'dad', mother_id: 'mom' })
+    ]
+    const r = buildFamilyTree(people, [marriage('m1', 'dad', 'mom')], new Set())
+    const xs = ['old', 'young', 'unknown-first', 'unknown-second']
+      .map(id => r.nodes.find(node => node.id === id).x)
+
+    expect(xs[0]).toBeLessThan(xs[1])
+    expect(xs[1]).toBeLessThan(xs[2])
+    expect(xs[2]).toBeLessThan(xs[3])
+  })
+
   it('hides descendants of collapsed units', () => {
     const people = [
       person('dad'),
