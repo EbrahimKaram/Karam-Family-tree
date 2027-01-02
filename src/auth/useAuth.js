@@ -9,19 +9,19 @@ import { getSupabaseClient } from '../lib/supabaseClient'
  * - 'local'  — no Supabase credentials. Single user, full access, banner shown.
  * - 'remote' — Supabase session plus a viewer/editor/admin role required to access
  *   the tree. A database trigger grants Karam Google users viewer access.
- *   RLS enforces this server-side; canEdit also reflects the current
- *   editor/viewer interaction mode.
+ *   RLS enforces this server-side; the interaction mode can temporarily lower
+ *   the user's permissions without changing their assigned role.
  */
 const user = ref(null)
 const role = ref(null) // 'viewer' | 'editor' | 'admin' | null
 const authReady = ref(false)
 const authError = ref('')
 const mode = ref(isSupabaseConfigured() ? 'remote' : 'local')
-const interactionMode = ref('editor')
+const interactionMode = ref('viewer')
 
 const canEdit = computed(() =>
-  (mode.value === 'local' || role.value === 'editor' || role.value === 'admin') &&
-  interactionMode.value === 'editor'
+  (role.value === 'editor' || role.value === 'admin') &&
+  interactionMode.value !== 'viewer'
 )
 const canView = computed(() =>
   mode.value === 'local' ||
@@ -29,20 +29,32 @@ const canView = computed(() =>
   role.value === 'editor' ||
   role.value === 'admin'
 )
-const canViewAdminFields = computed(() => mode.value === 'local' || role.value === 'admin')
-const canSwitchInteractionMode = computed(() => role.value === 'editor' || role.value === 'admin')
+const canViewAdminFields = computed(() =>
+  role.value === 'admin' && interactionMode.value === 'admin'
+)
+const availableInteractionModes = computed(() => {
+  if (role.value === 'admin') return ['admin', 'editor', 'viewer']
+  if (role.value === 'editor') return ['editor', 'viewer']
+  if (role.value === 'viewer') return ['viewer']
+  return []
+})
+const canSwitchInteractionMode = computed(() => availableInteractionModes.value.length > 1)
 const isSignedIn = computed(() => mode.value === 'local' || !!user.value)
 
 function setInteractionMode(nextMode) {
-  if (nextMode === 'viewer') {
-    interactionMode.value = 'viewer'
-    return true
-  }
-  if (nextMode === 'editor' && canSwitchInteractionMode.value) {
-    interactionMode.value = 'editor'
-    return true
-  }
-  return false
+  if (!availableInteractionModes.value.includes(nextMode)) return false
+  interactionMode.value = nextMode
+  return true
+}
+
+function assignRole(nextRole, resetMode = false) {
+  const changed = role.value !== nextRole
+  role.value = nextRole
+  if (!changed && !resetMode) return
+  interactionMode.value =
+    nextRole === 'admin' ? 'admin' :
+      nextRole === 'editor' ? 'editor' :
+        'viewer'
 }
 
 export function getOAuthRedirectUrl(
@@ -58,7 +70,7 @@ export function getOAuthRedirectUrl(
 async function refreshRole() {
   const client = getSupabaseClient()
   if (!client || !user.value) {
-    role.value = mode.value === 'local' ? 'admin' : null
+    assignRole(mode.value === 'local' ? 'admin' : null)
     return
   }
   const { data, error } = await client
@@ -68,16 +80,16 @@ async function refreshRole() {
     .maybeSingle()
   if (error) {
     authError.value = 'Could not load your access role. Please try signing in again.'
-    role.value = null
+    assignRole(null)
     return
   }
-  role.value = data?.role || null
+  assignRole(data?.role || null)
 }
 
 async function init() {
   authError.value = ''
   if (mode.value === 'local') {
-    role.value = 'admin'
+    assignRole('admin', true)
     authReady.value = true
     return
   }
@@ -112,7 +124,7 @@ async function signOut() {
   if (!client) return
   await client.auth.signOut()
   user.value = null
-  role.value = null
+  assignRole(null, true)
 }
 
 export function useAuth() {
@@ -126,6 +138,7 @@ export function useAuth() {
     canView,
     canViewAdminFields,
     interactionMode,
+    availableInteractionModes,
     canSwitchInteractionMode,
     setInteractionMode,
     isSignedIn,

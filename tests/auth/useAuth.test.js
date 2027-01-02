@@ -22,26 +22,40 @@ describe('useAuth (local mode — no Supabase credentials in test env)', () => {
     expect(auth.mode.value).toBe('local')
     expect(auth.authReady.value).toBe(true)
     expect(auth.role.value).toBe('admin')
+    expect(auth.interactionMode.value).toBe('admin')
     expect(auth.canEdit.value).toBe(true)
     expect(auth.canViewAdminFields.value).toBe(true)
     expect(auth.isSignedIn.value).toBe(true)
     expect(auth.user.value).toBeNull()
   })
 
-  it('lets an editor switch to viewer mode without changing their role', async () => {
+  it('lets an admin switch among admin, editor, and viewer modes', async () => {
     const auth = useAuth()
     await auth.init()
-    auth.setInteractionMode('editor')
 
     expect(auth.canSwitchInteractionMode.value).toBe(true)
+    expect(auth.availableInteractionModes.value).toEqual(['admin', 'editor', 'viewer'])
+    expect(auth.interactionMode.value).toBe('admin')
+    expect(auth.canEdit.value).toBe(true)
+    expect(auth.canViewAdminFields.value).toBe(true)
+
+    expect(auth.setInteractionMode('editor')).toBe(true)
+    expect(auth.interactionMode.value).toBe('editor')
+    expect(auth.role.value).toBe('admin')
+    expect(auth.canEdit.value).toBe(true)
+    expect(auth.canViewAdminFields.value).toBe(false)
+
     expect(auth.setInteractionMode('viewer')).toBe(true)
     expect(auth.interactionMode.value).toBe('viewer')
     expect(auth.role.value).toBe('admin')
     expect(auth.canEdit.value).toBe(false)
+    expect(auth.canViewAdminFields.value).toBe(false)
     expect(auth.canView.value).toBe(true)
 
-    expect(auth.setInteractionMode('editor')).toBe(true)
+    expect(auth.setInteractionMode('admin')).toBe(true)
+    expect(auth.interactionMode.value).toBe('admin')
     expect(auth.canEdit.value).toBe(true)
+    expect(auth.canViewAdminFields.value).toBe(true)
   })
 
   it('sign-in/out are safe no-ops without a backend', async () => {
@@ -81,6 +95,7 @@ describe('useAuth (remote mode)', () => {
     await auth.init()
 
     expect(auth.role.value).toBe('admin')
+    expect(auth.interactionMode.value).toBe('admin')
     expect(auth.canView.value).toBe(true)
     expect(auth.canEdit.value).toBe(true)
     expect(auth.canViewAdminFields.value).toBe(true)

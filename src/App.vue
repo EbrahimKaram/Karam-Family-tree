@@ -57,17 +57,19 @@
 
       <div class="topbar-actions">
         <LoginButton />
-        <button
+        <select
           v-if="canSwitchInteractionMode"
-          type="button"
           class="btn-ghost mode-toggle"
-          :class="{ active: interactionMode === 'editor' }"
-          :aria-label="interactionMode === 'editor' ? 'Switch to viewer mode' : 'Switch to editor mode'"
-          :title="interactionMode === 'editor' ? 'Browse without editing' : 'Enable editing tools'"
-          @click="toggleInteractionMode"
+          :class="interactionMode"
+          :value="interactionMode"
+          aria-label="Interaction mode"
+          title="Choose an interaction mode"
+          @change="changeInteractionMode"
         >
-          {{ interactionMode === 'editor' ? 'Editor mode' : 'Viewer mode' }}
-        </button>
+          <option v-if="role === 'admin'" value="admin">Admin mode</option>
+          <option v-if="role === 'admin' || role === 'editor'" value="editor">Editor mode</option>
+          <option value="viewer">Viewer mode</option>
+        </select>
         <button class="btn-ghost" @click="doUndo" :disabled="!canEdit || !canUndo" title="Undo last change">Undo</button>
         <button class="btn-ghost" @click="doRedo" :disabled="!canEdit || !canRedo" title="Redo">Redo</button>
         <button class="btn-primary" @click="onAddRootPerson" :disabled="!canEdit || loadState !== 'ready'">+ Add Person</button>
@@ -453,14 +455,13 @@ function doRedo() {
   })
 }
 
-function toggleInteractionMode() {
-  const nextMode = interactionMode.value === 'editor' ? 'viewer' : 'editor'
-  if (nextMode === 'editor') {
-    setInteractionMode(nextMode)
-    return
-  }
+function changeInteractionMode(event) {
+  const select = event.currentTarget
+  const nextMode = select.value
+  select.value = interactionMode.value
+  if (nextMode === interactionMode.value) return
   guardEditorTransition(() => {
-    if (isNewPerson.value) closeEditor()
+    if (nextMode === 'viewer' && isNewPerson.value) closeEditor()
     setInteractionMode(nextMode)
   })
 }
@@ -815,10 +816,33 @@ function showFeedback(message, type = 'success') {
   cursor: default;
 }
 
-.mode-toggle.active {
+.mode-toggle {
+  appearance: auto;
+  padding-right: 10px;
+  cursor: pointer;
+  color-scheme: dark;
+}
+.mode-toggle.admin {
+  color: #86efac;
+  border-color: rgba(134, 239, 172, 0.5);
+  background: rgba(134, 239, 172, 0.1);
+}
+.mode-toggle.editor {
   color: var(--amber);
   border-color: rgba(245, 165, 36, 0.5);
   background: rgba(245, 165, 36, 0.1);
+}
+.mode-toggle.viewer {
+  color: var(--ink2);
+  background: var(--card);
+}
+.mode-toggle option {
+  color: var(--ink);
+  background: var(--panel);
+}
+.mode-toggle option:checked {
+  color: var(--bg1);
+  background: var(--amber);
 }
 
 .btn-primary:disabled {
