@@ -19,10 +19,16 @@ export function collapseScale(count) {
 }
 
 /** Count of person-cards hidden under a unit (both spouses count). */
-export function countPersonsInSubtree(unit) {
+function collapseChildrenFor(unit) {
+  return unit.collapseChildren || unit.children || []
+}
+
+export function countPersonsInSubtree(unit, visited = new Set()) {
+  if (!unit || visited.has(unit)) return 0
+  visited.add(unit)
   let n = unit.spouse ? 2 : 1
-  for (const child of unit.children || []) {
-    n += countPersonsInSubtree(child)
+  for (const child of collapseChildrenFor(unit)) {
+    n += countPersonsInSubtree(child, visited)
   }
   return n
 }
@@ -34,9 +40,10 @@ export function countPersonsInSubtree(unit) {
  */
 export function hiddenDescendantCount(unit) {
   if (!unit.isCollapsed) return 0
+  const visited = new Set([unit])
   let n = 0
-  for (const child of unit.children || []) {
-    n += countPersonsInSubtree(child)
+  for (const child of collapseChildrenFor(unit)) {
+    n += countPersonsInSubtree(child, visited)
   }
   return n
 }

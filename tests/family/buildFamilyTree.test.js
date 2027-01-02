@@ -103,6 +103,51 @@ describe('buildFamilyTree', () => {
     expect(shut.nodes.length).toBe(2)
   })
 
+  it('collapses a dual-parent child from either biological parent tree', () => {
+    const people = [
+      person('primary-dad'),
+      person('primary-mom', { gender: 'Female' }),
+      person('in-law-dad'),
+      person('in-law-mom', { gender: 'Female' }),
+      person('child', { father_id: 'primary-dad', mother_id: 'primary-mom' }),
+      person('spouse', {
+        father_id: 'in-law-dad',
+        mother_id: 'in-law-mom',
+        gender: 'Female'
+      }),
+      person('grandkid', { father_id: 'child' })
+    ]
+    const marriages = [
+      marriage('m-primary', 'primary-dad', 'primary-mom'),
+      marriage('m-in-law', 'in-law-dad', 'in-law-mom'),
+      marriage('m-child', 'child', 'spouse')
+    ]
+    const open = buildFamilyTree(people, marriages, new Set())
+    const primaryParent = open.nodes.find(n => n.id === 'primary-dad')
+    const inLawParent = open.nodes.find(n => n.id === 'in-law-dad')
+
+    expect(primaryParent.hasChildren).toBe(true)
+    expect(inLawParent.hasChildren).toBe(true)
+
+    const collapsedPrimary = buildFamilyTree(
+      people,
+      marriages,
+      new Set([primaryParent.collapseId])
+    )
+    const collapsedInLaw = buildFamilyTree(
+      people,
+      marriages,
+      new Set([inLawParent.collapseId])
+    )
+
+    for (const result of [collapsedPrimary, collapsedInLaw]) {
+      expect(result.nodes.some(n => n.id === 'child')).toBe(false)
+      expect(result.nodes.some(n => n.id === 'spouse')).toBe(false)
+      expect(result.nodes.some(n => n.id === 'grandkid')).toBe(false)
+    }
+    expect(collapsedInLaw.nodes.find(n => n.id === 'in-law-dad').hiddenCount).toBe(3)
+  })
+
   it('grows both spouses uniformly when descendants collapse', () => {
     const people = [
       person('dad'),
@@ -218,6 +263,69 @@ describe('buildFamilyTree', () => {
     const inLaw = r.links.filter(l => l.inLaw)
     expect(inLaw.length).toBe(1)
     expect(inLaw[0].laneDy).toBeGreaterThan(0)
+  })
+
+  it('keeps a male child with his siblings regardless of person order', () => {
+    const people = [
+      person('spouse-dad'),
+      person('spouse-mom', { gender: 'Female' }),
+      person('child-spouse', {
+        father_id: 'spouse-dad',
+        mother_id: 'spouse-mom',
+        gender: 'Female'
+      }),
+      person('primary-dad'),
+      person('primary-mom', { gender: 'Female' }),
+      person('child', { father_id: 'primary-dad', mother_id: 'primary-mom' }),
+      person('sibling', { father_id: 'primary-dad', mother_id: 'primary-mom' })
+    ]
+    const marriages = [
+      marriage('m-spouse-parents', 'spouse-dad', 'spouse-mom'),
+      marriage('m-primary-parents', 'primary-dad', 'primary-mom'),
+      marriage('m-child', 'child-spouse', 'child')
+    ]
+    const result = buildFamilyTree(people, marriages, new Set())
+    const child = result.nodes.find(node => node.id === 'child')
+    const sibling = result.nodes.find(node => node.id === 'sibling')
+    const inLawLink = result.links.find(link =>
+      link.inLaw && link.kidIds.includes('child-spouse')
+    )
+
+    expect(child.y).toBe(sibling.y)
+    expect(inLawLink).toBeTruthy()
+  })
+
+  it('keeps an in-law parent unit beside siblings in its own family tree', () => {
+    const people = [
+      person('primary-dad'),
+      person('primary-mom', { gender: 'Female' }),
+      person('grand-dad'),
+      person('grand-mom', { gender: 'Female' }),
+      person('in-law-dad', { father_id: 'grand-dad', mother_id: 'grand-mom' }),
+      person('in-law-mom', { gender: 'Female' }),
+      person('sibling', { father_id: 'grand-dad', mother_id: 'grand-mom' }),
+      person('claimant', { father_id: 'primary-dad', mother_id: 'primary-mom' }),
+      person('claimant-spouse', {
+        father_id: 'in-law-dad',
+        mother_id: 'in-law-mom',
+        gender: 'Female'
+      })
+    ]
+    const marriages = [
+      marriage('m-primary', 'primary-dad', 'primary-mom'),
+      marriage('m-grand', 'grand-dad', 'grand-mom'),
+      marriage('m-in-law', 'in-law-dad', 'in-law-mom'),
+      marriage('m-claimant', 'claimant', 'claimant-spouse')
+    ]
+    const result = buildFamilyTree(people, marriages, new Set())
+    const inLawDad = result.nodes.find(node => node.id === 'in-law-dad')
+    const sibling = result.nodes.find(node => node.id === 'sibling')
+    const inLawLink = result.links.find(link =>
+      link.inLaw && link.kidIds.includes('claimant-spouse')
+    )
+
+    expect(inLawDad.y).toBe(sibling.y)
+    expect(inLawLink).toBeTruthy()
   })
 
   it('connects parents of the spouse to the spouse card', () => {

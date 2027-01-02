@@ -48,4 +48,17 @@ describe('hiddenDescendantCount', () => {
     // inner subtree = 1 (self) + 1 (leaf) = 2
     expect(hiddenDescendantCount(outer)).toBe(2)
   })
+
+  it('uses complete collapse children and counts shared descendants once', () => {
+    const grandchild = leaf()
+    const child = { spouse: true, collapseChildren: [grandchild] }
+    const unit = {
+      spouse: true,
+      children: [],
+      collapseChildren: [child, grandchild],
+      isCollapsed: true
+    }
+
+    expect(hiddenDescendantCount(unit)).toBe(3)
+  })
 })
