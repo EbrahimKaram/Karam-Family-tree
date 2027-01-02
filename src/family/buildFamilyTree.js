@@ -10,14 +10,13 @@
  *
  * Supports multiple disconnected family branches and collapse/expand.
  *
- * Dual parents: when both spouses have their own (different) parents, the
- * couple hangs under the earlier-established set and the other set is laid
- * out as its own in-law tree beside the main one — on the side its child
- * sits on, vertically aligned one level above the claimant like normal
-  * parents — joined to their child by a standard family connector running in
-  * its own lane (offset below the main bar) so it never overlaps the other
-  * parents' family bar. Both spouses stay visibly connected to their own
-  * parents instead of one spouse being pulled out of their parents' tree.
+  * Dual parents: when both spouses have their own (different) parents, the
+  * couple hangs under the male spouse's parent set when possible. This keeps
+  * paternal siblings together regardless of database row order. Parent couples
+  * with their own ancestry stay in that family tree so siblings remain
+  * together; root in-law couples are laid out beside the main tree and aligned
+  * like normal parents. Both parent sets connect to the claimant through their
+  * own family links.
   */
 import { collapseScale, hiddenDescendantCount } from './collapseScale'
 import { BASE_CARD_HEIGHT, personCardLayout } from './personCardLayout'
@@ -55,11 +54,6 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
     return null
   }
   const parentKeyIds = pk => pk.slice(2).split(':')
-  // array position of a parent set — the earlier-established set wins
-  // when both spouses have parents, so adding parents to a spouse never
-  // steals the couple out of the other spouse's tree
-  const parentKeyIndex = pk => Math.min(...parentKeyIds(pk).map(id => personIndex.get(id)))
-
   // ── Phase 1: form couple units — every person belongs to exactly one ──
   const processed = new Set()
   const units = []
@@ -80,10 +74,10 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
     }
     const unit = {
       person: p, spouse, marriage,
-      children: [], parentUnit: null,
+      children: [], collapseChildren: [], parentUnit: null,
       parentChildId: null,
       inLawUnit: null, inLawChildId: null, claimedAsInLaw: false,
-      hasChildren: false, isCollapsed: false, collapseId: p.id
+      hasChildren: false, isCollapsed: false, isHidden: false, collapseId: p.id
     }
     units.push(unit)
     personToUnit.set(p.id, unit)
@@ -114,9 +108,22 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
   for (const unit of units) {
     const pkP = parentKey(unit.person)
     const pkS = unit.spouse ? parentKey(unit.spouse) : null
+    const collapseKeys = new Set([pkP, pkS].filter(Boolean))
+    for (const collapseKey of collapseKeys) {
+      const parentUnit = personToUnit.get(parentKeyIds(collapseKey)[0])
+      if (parentUnit && parentUnit !== unit && !parentUnit.collapseChildren.includes(unit)) {
+        parentUnit.collapseChildren.push(unit)
+      }
+    }
+
     let primaryKey = null
     if (pkP && pkS && pkP !== pkS) {
-      primaryKey = parentKeyIndex(pkP) <= parentKeyIndex(pkS) ? pkP : pkS
+      const personIsMale = unit.person.gender === 'Male'
+      const spouseIsMale = unit.spouse?.gender === 'Male'
+      const usePersonParents = personIsMale !== spouseIsMale
+        ? personIsMale
+        : unit.person.id.localeCompare(unit.spouse.id) <= 0
+      primaryKey = usePersonParents ? pkP : pkS
       const inLawKey = primaryKey === pkP ? pkS : pkP
       const inLawUnit = personToUnit.get(parentKeyIds(inLawKey)[0])
       if (inLawUnit && inLawUnit !== unit && !inLawUnit.claimedAsInLaw) {
@@ -138,15 +145,6 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
       }
     }
   }
-  // in-law units render as their own tree (see ordering below), not inside
-  // their normal spot
-  for (const unit of units) {
-    if (unit.claimedAsInLaw && unit.parentUnit) {
-      unit.parentUnit.children = unit.parentUnit.children.filter(c => c !== unit)
-      unit.parentUnit = null
-    }
-  }
-
   function connectedChild(unit) {
     return unit.parentChildId ? peopleMap.get(unit.parentChildId) || unit.person : unit.person
   }
@@ -176,9 +174,22 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
 
   // collapse state (canonical key = primary person's id, shared by spouses)
   for (const unit of units) {
-    unit.hasChildren = unit.children.length > 0
+    unit.hasChildren = unit.collapseChildren.length > 0
     unit.isCollapsed = unit.hasChildren && collapsedIds.has(unit.collapseId)
   }
+
+  const hiddenUnits = new Set()
+  function hideCollapseDescendants(unit) {
+    for (const child of unit.collapseChildren) {
+      if (hiddenUnits.has(child)) continue
+      hiddenUnits.add(child)
+      hideCollapseDescendants(child)
+    }
+  }
+  for (const unit of units) {
+    if (unit.isCollapsed) hideCollapseDescendants(unit)
+  }
+  for (const unit of units) unit.isHidden = hiddenUnits.has(unit)
 
   const hw = NODE_W / 2
   const hh = NODE_H / 2
@@ -215,9 +226,10 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
       const s = unit.collapseScale || 1
       const ownWidth = unit.spouse ? (NODE_W * s * 2 + COUPLE_GAP) : NODE_W * s
       let w = ownWidth
-      if (!unit.isCollapsed && unit.children.length) {
-        const kidsW = unit.children.reduce((s, c) => s + calcWidth(c), 0)
-          + (unit.children.length - 1) * SIBLING_GAP
+      const kids = unit.isCollapsed ? [] : unit.children.filter(child => !child.isHidden)
+      if (kids.length) {
+        const kidsW = kids.reduce((s, c) => s + calcWidth(c), 0)
+          + (kids.length - 1) * SIBLING_GAP
         w = Math.max(w, kidsW)
       }
       widthCache.set(unit, w)
@@ -243,6 +255,7 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
     }
 
     function layoutUnit(unit, cx, cy, depth) {
+      if (unit.isHidden) return
       if (laidOut.has(unit)) return // bad-data guard: never lay out twice
       laidOut.add(unit)
 
@@ -257,7 +270,7 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
         pushNode(unit.person.id, unit.person, cx, cy, unit, true)
       }
 
-      const kids = unit.isCollapsed ? [] : unit.children
+      const kids = unit.isCollapsed ? [] : unit.children.filter(child => !child.isHidden)
       if (kids.length) {
         const kidWs = kids.map(k => calcWidth(k))
         const totalW = kidWs.reduce((a, b) => a + b, 0) + (kids.length - 1) * SIBLING_GAP
@@ -325,8 +338,10 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
   // tree can go on the side its child actually sits on (otherwise its
   // connector has to stretch across the main tree and land on top of the
   // other parents' family bar).
-  const roots = units.filter(u => !u.parentUnit && !u.claimedAsInLaw)
-  const inLawTrees = units.filter(u => u.claimedAsInLaw)
+  const roots = units.filter(u => !u.isHidden && !u.parentUnit && !u.claimedAsInLaw)
+  const inLawTrees = units.filter(u =>
+    !u.isHidden && u.claimedAsInLaw && !u.parentUnit
+  )
   const pass1 = doLayout([...roots, ...inLawTrees].map(u => ({ unit: u, yOff: 0 })))
   const pass1ById = new Map(pass1.nodes.map(n => [n.id, n]))
 
@@ -344,7 +359,12 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
   // inLawUnit -> { side, claimantRoot, yOff }
   const inLawPlacement = new Map()
   function placeInLaw(claimantUnit, inLawUnit) {
-    if (inLawPlacement.has(inLawUnit)) return
+    if (
+      claimantUnit.isHidden ||
+      inLawUnit.isHidden ||
+      inLawUnit.parentUnit ||
+      inLawPlacement.has(inLawUnit)
+    ) return
     const childNode = pass1ById.get(claimantUnit.inLawChildId)
     const claimantRoot = treeRoot(claimantUnit)
     // y-align one level above the claimant, like normal parents; nested
@@ -370,7 +390,7 @@ export function buildFamilyTree(people, marriages, collapsedIds = new Set()) {
   const orderedTrees = []
   const placed = new Set()
   function placeWithInLaws(rootUnit) {
-    if (!rootUnit || placed.has(rootUnit)) return
+    if (!rootUnit || rootUnit.isHidden || placed.has(rootUnit)) return
     for (const [iu, pl] of inLawPlacement) {
       if (!placed.has(iu) && pl.claimantRoot === rootUnit && pl.side === 'left') placeWithInLaws(iu)
     }
