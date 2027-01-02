@@ -826,24 +826,29 @@ function showFeedback(message, type = 'success') {
 }
 
 .mode-toggle {
-  appearance: auto;
-  padding-right: 10px;
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 34px;
   cursor: pointer;
   color-scheme: dark;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m1.5 1.5 4.5 4.5 4.5-4.5' fill='none' stroke='%23c7ccd8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 11px center;
+  background-size: 10px 7px;
 }
 .mode-toggle.admin {
   color: #86efac;
   border-color: rgba(134, 239, 172, 0.5);
-  background: rgba(134, 239, 172, 0.1);
+  background-color: rgba(134, 239, 172, 0.1);
 }
 .mode-toggle.editor {
   color: var(--amber);
   border-color: rgba(245, 165, 36, 0.5);
-  background: rgba(245, 165, 36, 0.1);
+  background-color: rgba(245, 165, 36, 0.1);
 }
 .mode-toggle.viewer {
   color: var(--ink2);
-  background: var(--card);
+  background-color: var(--card);
 }
 .mode-toggle option {
   color: var(--ink);
