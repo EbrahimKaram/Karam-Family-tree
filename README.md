@@ -35,6 +35,8 @@ as **viewers** (read-only) until an admin grants them the `editor` or `admin`
 role. Admins can pre-authorize an email as a `viewer`, `editor`, or `admin` in
 `pending_guests`; see `supabase/README.md`. Writes are enforced server-side
 by RLS; the UI's `canEdit` and admin-field visibility gates are UX only.
+Admins can switch between Admin, Editor, and Viewer modes from the top bar.
+Admin-only fields are visible and editable only while Admin mode is selected.
 
 ## Data
 

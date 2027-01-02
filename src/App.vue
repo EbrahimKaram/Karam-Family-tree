@@ -56,22 +56,26 @@
       </div>
 
       <div class="topbar-actions">
-        <LoginButton />
-        <button
+        <select
           v-if="canSwitchInteractionMode"
-          type="button"
           class="btn-ghost mode-toggle"
-          :class="{ active: interactionMode === 'editor' }"
-          :aria-label="interactionMode === 'editor' ? 'Switch to viewer mode' : 'Switch to editor mode'"
-          :title="interactionMode === 'editor' ? 'Browse without editing' : 'Enable editing tools'"
-          @click="toggleInteractionMode"
+          :class="interactionMode"
+          :value="interactionMode"
+          aria-label="Interaction mode"
+          title="Choose an interaction mode"
+          @change="changeInteractionMode"
         >
-          {{ interactionMode === 'editor' ? 'Editor mode' : 'Viewer mode' }}
-        </button>
+          <option v-if="role === 'admin'" value="admin">Admin mode</option>
+          <option v-if="role === 'admin' || role === 'editor'" value="editor">Editor mode</option>
+          <option value="viewer">Viewer mode</option>
+        </select>
         <button class="btn-ghost" @click="doUndo" :disabled="!canEdit || !canUndo" title="Undo last change">Undo</button>
         <button class="btn-ghost" @click="doRedo" :disabled="!canEdit || !canRedo" title="Redo">Redo</button>
         <button class="btn-primary" @click="onAddRootPerson" :disabled="!canEdit || loadState !== 'ready'">+ Add Person</button>
         <button v-if="mode === 'local'" class="btn-ghost" @click="doReset" :disabled="!canEdit || loadState !== 'ready'">Reset Data</button>
+      </div>
+      <div class="account-area">
+        <LoginButton />
       </div>
     </header>
 
@@ -453,14 +457,13 @@ function doRedo() {
   })
 }
 
-function toggleInteractionMode() {
-  const nextMode = interactionMode.value === 'editor' ? 'viewer' : 'editor'
-  if (nextMode === 'editor') {
-    setInteractionMode(nextMode)
-    return
-  }
+function changeInteractionMode(event) {
+  const select = event.currentTarget
+  const nextMode = select.value
+  select.value = interactionMode.value
+  if (nextMode === interactionMode.value) return
   guardEditorTransition(() => {
-    if (isNewPerson.value) closeEditor()
+    if (nextMode === 'viewer' && isNewPerson.value) closeEditor()
     setInteractionMode(nextMode)
   })
 }
@@ -665,6 +668,7 @@ function showFeedback(message, type = 'success') {
 .search-wrap {
   position: relative;
   flex: 0 1 340px;
+  min-width: 220px;
   margin: 0 auto;
   display: flex;
   align-items: center;
@@ -676,6 +680,13 @@ function showFeedback(message, type = 'success') {
   color: var(--muted);
   pointer-events: none;
   flex: none;
+}
+
+.account-area {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-width: 0;
 }
 
 .search-input {
@@ -805,7 +816,7 @@ function showFeedback(message, type = 'success') {
 }
 
 .btn-ghost:hover {
-  background: var(--card);
+  background-color: var(--card);
   color: var(--ink);
   border-color: #33477a;
 }
@@ -815,10 +826,38 @@ function showFeedback(message, type = 'success') {
   cursor: default;
 }
 
-.mode-toggle.active {
+.mode-toggle {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 34px;
+  cursor: pointer;
+  color-scheme: dark;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m1.5 1.5 4.5 4.5 4.5-4.5' fill='none' stroke='%23c7ccd8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 11px center;
+  background-size: 10px 7px;
+}
+.mode-toggle.admin {
+  color: #86efac;
+  border-color: rgba(134, 239, 172, 0.5);
+  background-color: rgba(134, 239, 172, 0.1);
+}
+.mode-toggle.editor {
   color: var(--amber);
   border-color: rgba(245, 165, 36, 0.5);
-  background: rgba(245, 165, 36, 0.1);
+  background-color: rgba(245, 165, 36, 0.1);
+}
+.mode-toggle.viewer {
+  color: var(--ink2);
+  background-color: var(--card);
+}
+.mode-toggle option {
+  color: var(--ink);
+  background: var(--panel);
+}
+.mode-toggle option:checked {
+  color: var(--bg1);
+  background: var(--amber);
 }
 
 .btn-primary:disabled {
@@ -896,7 +935,7 @@ function showFeedback(message, type = 'success') {
   cursor: pointer;
 }
 
-@media (max-width: 1050px) {
+@media (max-width: 1220px) {
   .topbar {
     height: auto;
     min-height: 62px;
@@ -906,13 +945,19 @@ function showFeedback(message, type = 'success') {
   }
   .search-wrap {
     flex: 1 1 260px;
+    min-width: 200px;
     max-width: none;
     margin: 0;
   }
   .topbar-actions {
+    order: 4;
     width: 100%;
     margin-left: 0;
     justify-content: flex-end;
+  }
+  .account-area {
+    order: 3;
+    margin-left: auto;
   }
 }
 
@@ -924,6 +969,8 @@ function showFeedback(message, type = 'success') {
     gap: 8px 10px;
   }
   .brand {
+    grid-column: 1;
+    grid-row: 1;
     gap: 6px;
   }
   .brand h1 {
@@ -934,7 +981,10 @@ function showFeedback(message, type = 'success') {
     display: none;
   }
   .search-wrap {
+    grid-column: 1 / -1;
+    grid-row: 2;
     min-width: 0;
+    width: 100%;
   }
   .search-input {
     min-height: 40px;
@@ -942,28 +992,30 @@ function showFeedback(message, type = 'success') {
   }
   .topbar-actions {
     grid-column: 1 / -1;
-    display: grid;
-    grid-template-columns: auto repeat(5, minmax(0, 1fr));
+    grid-row: 3;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 6px;
   }
-  .topbar-actions :deep(.auth-box) {
-    gap: 0;
+  .account-area {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    max-width: 100%;
   }
-  .topbar-actions :deep(.auth-email) {
-    display: none;
-  }
-  .topbar-actions :deep(.auth-pill) {
-    padding: 5px 7px;
-    font-size: 9px;
-  }
-  .topbar-actions :deep(button),
   .btn-ghost,
   .btn-primary {
-    min-width: 0;
+    min-width: max-content;
     min-height: 38px;
-    padding: 6px 5px;
+    padding: 6px 9px;
     font-size: 11px;
     white-space: nowrap;
+  }
+  .mode-toggle {
+    min-width: 0;
+    width: auto;
+    padding-right: 30px;
   }
   .feedback-toast {
     bottom: 72px;

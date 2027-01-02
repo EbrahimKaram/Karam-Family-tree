@@ -19,21 +19,39 @@
       </button>
     </template>
     <template v-else>
-      <span
-        class="auth-pill"
-        :class="role || 'viewer'"
-        :title="roleTitle"
-      >
-        {{ roleLabel }}
-      </span>
-      <span class="auth-email">{{ user.email }}</span>
-      <button class="btn-ghost" @click="signOut">Sign out</button>
+      <div class="account-profile">
+        <img
+          v-if="avatarUrl && !avatarFailed"
+          class="account-avatar"
+          :src="avatarUrl"
+          :alt="`${displayName}'s Google profile photo`"
+          referrerpolicy="no-referrer"
+          @error="avatarFailed = true"
+        />
+        <span v-else class="account-avatar account-initials" aria-hidden="true">
+          {{ initials }}
+        </span>
+        <div class="account-details">
+          <span class="account-name-row">
+            <strong class="account-name">{{ displayName }}</strong>
+            <span
+              class="auth-pill"
+              :class="role || 'viewer'"
+              :title="roleTitle"
+            >
+              {{ roleLabel }}
+            </span>
+          </span>
+          <span class="auth-email">{{ user.email }}</span>
+        </div>
+        <button class="btn-ghost sign-out" type="button" @click="signOut">Sign out</button>
+      </div>
     </template>
   </div>
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useAuth } from './useAuth'
 
 const {
@@ -43,6 +61,30 @@ const {
   signInWithGoogle,
   signOut
 } = useAuth()
+
+const avatarFailed = ref(false)
+const accountMetadata = computed(() => user.value?.user_metadata || {})
+const displayName = computed(() =>
+  accountMetadata.value.full_name ||
+  accountMetadata.value.name ||
+  user.value?.email?.split('@')[0] ||
+  'Google account'
+)
+const avatarUrl = computed(() =>
+  accountMetadata.value.avatar_url || accountMetadata.value.picture || ''
+)
+const initials = computed(() =>
+  displayName.value
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map(part => part[0]?.toUpperCase())
+    .join('') || 'G'
+)
+
+watch(avatarUrl, () => {
+  avatarFailed.value = false
+})
 
 const roleLabel = computed(() =>
   role.value === 'admin' ? 'Admin' : role.value === 'editor' ? 'Editor' : 'Viewer'
@@ -64,20 +106,66 @@ const roleTitle = computed(() =>
   gap: 10px;
   flex: none;
 }
-.auth-email {
+.account-profile {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.account-avatar {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 50%;
+  border: 1px solid rgba(245, 165, 36, 0.6);
+  box-shadow: 0 0 0 2px rgba(5, 8, 16, 0.8), 0 0 14px rgba(245, 165, 36, 0.18);
+}
+.account-initials {
+  display: grid;
+  place-items: center;
+  color: var(--bg0);
+  background: linear-gradient(145deg, var(--amber-soft), var(--amber));
   font-size: 12px;
+  font-weight: 700;
+}
+.account-details {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-width: 0;
+}
+.account-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.account-name {
+  max-width: 130px;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.auth-email {
+  max-width: 170px;
+  font-size: 11px;
   color: var(--muted);
-  max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .auth-pill {
-  font-size: 11px;
+  font-size: 9px;
   font-weight: 600;
   letter-spacing: 0.6px;
   text-transform: uppercase;
-  padding: 4px 10px;
+  padding: 2px 6px;
   border-radius: 20px;
   border: 1px solid var(--line);
 }
@@ -151,5 +239,31 @@ const roleTitle = computed(() =>
 .btn-ghost:hover {
   background: var(--card);
   color: var(--ink);
+}
+.sign-out {
+  padding: 7px 10px;
+  white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  .account-profile {
+    gap: 6px;
+  }
+  .account-avatar {
+    width: 30px;
+    height: 30px;
+  }
+  .account-name {
+    max-width: 100px;
+  }
+  .auth-email,
+  .auth-pill {
+    display: none;
+  }
+  .sign-out {
+    min-height: 32px;
+    padding: 5px 7px;
+    font-size: 10px;
+  }
 }
 </style>
