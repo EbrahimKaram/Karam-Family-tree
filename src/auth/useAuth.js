@@ -7,26 +7,30 @@ import { getSupabaseClient } from '../lib/supabaseClient'
  *
  * Modes:
  * - 'local'  — no Supabase credentials. Single user, full access, banner shown.
- * - 'remote' — Supabase session plus a viewer/editor role required to access
+ * - 'remote' — Supabase session plus a viewer/editor/admin role required to access
  *   the tree. A database trigger grants Karam Google users viewer access.
  *   RLS enforces this server-side; canEdit also reflects the current
  *   editor/viewer interaction mode.
  */
 const user = ref(null)
-const role = ref(null) // 'viewer' | 'editor' | null (null = unknown/signed out)
+const role = ref(null) // 'viewer' | 'editor' | 'admin' | null
 const authReady = ref(false)
 const authError = ref('')
 const mode = ref(isSupabaseConfigured() ? 'remote' : 'local')
 const interactionMode = ref('editor')
 
 const canEdit = computed(() =>
-  (mode.value === 'local' || role.value === 'editor') &&
+  (mode.value === 'local' || role.value === 'editor' || role.value === 'admin') &&
   interactionMode.value === 'editor'
 )
 const canView = computed(() =>
-  mode.value === 'local' || role.value === 'viewer' || role.value === 'editor'
+  mode.value === 'local' ||
+  role.value === 'viewer' ||
+  role.value === 'editor' ||
+  role.value === 'admin'
 )
-const canSwitchInteractionMode = computed(() => role.value === 'editor')
+const canViewAdminFields = computed(() => mode.value === 'local' || role.value === 'admin')
+const canSwitchInteractionMode = computed(() => role.value === 'editor' || role.value === 'admin')
 const isSignedIn = computed(() => mode.value === 'local' || !!user.value)
 
 function setInteractionMode(nextMode) {
@@ -54,7 +58,7 @@ export function getOAuthRedirectUrl(
 async function refreshRole() {
   const client = getSupabaseClient()
   if (!client || !user.value) {
-    role.value = mode.value === 'local' ? 'editor' : null
+    role.value = mode.value === 'local' ? 'admin' : null
     return
   }
   const { data, error } = await client
@@ -73,7 +77,7 @@ async function refreshRole() {
 async function init() {
   authError.value = ''
   if (mode.value === 'local') {
-    role.value = 'editor'
+    role.value = 'admin'
     authReady.value = true
     return
   }
@@ -120,6 +124,7 @@ export function useAuth() {
     authError,
     canEdit,
     canView,
+    canViewAdminFields,
     interactionMode,
     canSwitchInteractionMode,
     setInteractionMode,

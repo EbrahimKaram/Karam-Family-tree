@@ -89,7 +89,7 @@
       </div>
       <div v-else-if="mode === 'remote' && !canView" class="auth-gate">
         <h2>Access not available</h2>
-        <p>This Google account's name does not end in Karam. Contact an editor if you should have access.</p>
+        <p>This Google account's name does not end in Karam. Contact an admin if you should have access.</p>
         <LoginButton />
       </div>
       <div v-else-if="loadState === 'error'" class="auth-gate" role="alert">
@@ -124,6 +124,7 @@
         :marriages="selectedMarriages"
         :people="people"
         :editable="canEdit"
+        :can-view-admin-fields="canViewAdminFields"
         :is-new="isNewPerson"
         :autofocus="editorAutofocus"
         :saving="photoSaving"
@@ -182,6 +183,7 @@ const {
   authReady,
   authError,
   canView,
+  canViewAdminFields,
   interactionMode,
   canSwitchInteractionMode,
   setInteractionMode
@@ -191,7 +193,9 @@ const {
 // otherwise. canEdit is owned by useAuth (role + interaction mode) and
 // shared into the tree composable, so mode flips propagate everywhere.
 const supabaseClient = getSupabaseClient()
-const repository = supabaseClient ? createSupabaseRepository(supabaseClient) : localRepository
+const repository = supabaseClient
+  ? createSupabaseRepository(supabaseClient, { canViewAdminFields })
+  : localRepository
 
 const {
   people,
@@ -222,7 +226,11 @@ const {
   getSpouseInMarriage,
   undo,
   redo
-} = useFamilyTree({ repository, canEdit: auth.canEdit })
+} = useFamilyTree({
+  repository,
+  canEdit: auth.canEdit,
+  canViewAdminFields
+})
 
 function showGuardError(fallback) {
   showFeedback(lastError.value || fallback, 'error')
@@ -265,15 +273,19 @@ watch(lastError, (message) => {
 
 // Access can arrive or end at any time (role lookup, sign-in or sign-out in
 // any tab): load when it arrives, drop data and live updates when it ends.
-watch(() => authReady.value && canView.value, (allowed) => {
-  if (allowed) {
-    loadData()
-    return
-  }
-  unload()
-  closeEditor()
-  confirmation.value = null
-}, { immediate: true })
+watch(
+  [() => authReady.value && canView.value, canViewAdminFields],
+  ([allowed]) => {
+    if (allowed) {
+      loadData()
+      return
+    }
+    unload()
+    closeEditor()
+    confirmation.value = null
+  },
+  { immediate: true }
+)
 
 function closeSearch(e) {
   if (searchWrapRef.value && !searchWrapRef.value.contains(e.target)) {

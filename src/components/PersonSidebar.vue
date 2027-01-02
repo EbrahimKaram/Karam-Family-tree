@@ -69,9 +69,9 @@
             <button v-if="form.birthday" type="button" class="mini-clear" @click="form.birthday = ''">Clear</button>
           </div>
         </label>
-        <label><span>Religion</span><input v-model="form.religion" /></label>
-        <label><span>National ID</span><input v-model="form.national_id" /></label>
-        <label><span>Registration</span><input v-model="form.registration" /></label>
+        <label v-if="canViewAdminFields"><span>Religion</span><input v-model="form.religion" /></label>
+        <label v-if="canViewAdminFields"><span>National ID</span><input v-model="form.national_id" /></label>
+        <label v-if="canViewAdminFields"><span>Registration</span><input v-model="form.registration" /></label>
       </section>
 
       <section class="field-group">
@@ -151,7 +151,14 @@
 
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { createPersonDraft, mergePersonForm, normalizePerson, personDisplayName, validatePerson } from '../family/personForm'
+import {
+  ADMIN_ONLY_PERSON_FIELDS,
+  createPersonDraft,
+  mergePersonForm,
+  normalizePerson,
+  personDisplayName,
+  validatePerson
+} from '../family/personForm'
 import ArabicNameInput from './ArabicNameInput.vue'
 
 const props = defineProps({
@@ -163,7 +170,8 @@ const props = defineProps({
   saving: { type: Boolean, default: false },
   // Phase 3: false for viewer-role users. Fields disable via fieldset,
   // actions hide entirely.
-  editable: { type: Boolean, default: true }
+  editable: { type: Boolean, default: true },
+  canViewAdminFields: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['close', 'save', 'delete', 'add-marriage', 'remove-marriage', 'dirty-change'])
@@ -183,7 +191,7 @@ const panelTitle = computed(() =>
 let submitted = null
 
 function loadForm() {
-  form.value = { ...createPersonDraft(), ...props.person }
+  form.value = formFromPerson(props.person)
   formError.value = ''
   remoteConflict.value = false
   submitted = null
@@ -193,7 +201,7 @@ function loadForm() {
 
 loadForm()
 watch(() => props.person, (person, previous) => {
-  const latest = { ...createPersonDraft(), ...person }
+  const latest = formFromPerson(person)
   const isOwnSave = submitted && Object.keys(submitted)
     .every(key => key === 'photo_url' || submitted[key] === latest[key])
   if (!person.id || person.id !== previous.id || isOwnSave) {
@@ -205,6 +213,15 @@ watch(() => props.person, (person, previous) => {
   remoteConflict.value = remoteConflict.value || merged.conflict
   initialSnapshot.value = JSON.stringify(latest)
 })
+watch(() => props.canViewAdminFields, loadForm)
+
+function formFromPerson(person) {
+  const draft = { ...createPersonDraft(), ...person }
+  if (!props.canViewAdminFields) {
+    for (const field of ADMIN_ONLY_PERSON_FIELDS) delete draft[field]
+  }
+  return draft
+}
 
 const isDirty = computed(() =>
   JSON.stringify(form.value) !== initialSnapshot.value || Boolean(photoFile.value)

@@ -2,6 +2,7 @@ import { ref, computed } from 'vue'
 import seedData from '../data/people.json'
 import { localRepository } from './localRepository'
 import { diffState, mergeRecords, revertChange } from './history'
+import { ADMIN_ONLY_PERSON_FIELDS } from './personForm'
 import './repository'
 
 const HISTORY_LIMIT = 50
@@ -18,8 +19,10 @@ const selectedPersonId = ref(null)
 // canEdit: shared with useAuth — pass the auth ref so sign-in/role changes
 // propagate. Defaults to an always-true ref (local single-user mode).
 const defaultCanEdit = ref(true)
+const defaultCanViewAdminFields = ref(true)
 let activeRepository = localRepository
 let activeCanEdit = defaultCanEdit
+let activeCanViewAdminFields = defaultCanViewAdminFields
 
 // Last guard/gate rejection, for UI feedback (alert/toast) and tests.
 // Composable stays UI-agnostic: it never calls alert()/confirm() itself.
@@ -131,6 +134,14 @@ function requireEdit(action = 'edit') {
   return true
 }
 
+function sanitizePersonInput(person) {
+  const sanitized = { ...person }
+  if (!activeCanViewAdminFields.value) {
+    for (const field of ADMIN_ONLY_PERSON_FIELDS) delete sanitized[field]
+  }
+  return sanitized
+}
+
 /** Fire-and-forget persist: mutations stay sync, storage errors surface. */
 function persist() {
   commitChange()
@@ -180,6 +191,7 @@ export function useFamilyTree(deps = {}) {
     unload()
   }
   if (deps.canEdit) activeCanEdit = deps.canEdit
+  if (deps.canViewAdminFields) activeCanViewAdminFields = deps.canViewAdminFields
 
   async function loadData() {
     unload()
@@ -238,13 +250,14 @@ export function useFamilyTree(deps = {}) {
       return false
     }
     pushHistory()
-    people.value[i] = { ...people.value[i], ...updated }
+    people.value[i] = { ...people.value[i], ...sanitizePersonInput(updated) }
     persist()
     return true
   }
 
   function addPerson(person) {
     if (!requireEdit('add people')) return null
+    const sanitized = sanitizePersonInput(person)
     pushHistory()
     const newPerson = {
       id: nextId(),
@@ -263,7 +276,7 @@ export function useFamilyTree(deps = {}) {
       registration: '',
       notes: '',
       photo_url: '',
-      ...person
+      ...sanitized
     }
     people.value.push(newPerson)
     persist()
@@ -389,7 +402,7 @@ export function useFamilyTree(deps = {}) {
       registration: '',
       notes: '',
       photo_url: '',
-      ...person
+      ...sanitizePersonInput(person)
     }
     people.value.push(newPerson)
     return newPerson
@@ -508,6 +521,7 @@ export function useFamilyTree(deps = {}) {
     // default otherwise). Inject via useFamilyTree({ canEdit }) on the FIRST
     // call only — later calls reuse the already-active ref.
     canEdit: activeCanEdit,
+    canViewAdminFields: activeCanViewAdminFields,
     lastError,
     loadState,
     canUndo,

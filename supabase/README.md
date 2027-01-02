@@ -21,13 +21,13 @@ npx supabase db push                    # applies supabase/migrations/
 or run the files in `supabase/migrations/` in numeric order in the dashboard
 SQL editor.
 
-The migration creates the public `person-photos` Storage bucket, limits uploads
-to 5 MB, allows JPEG/PNG/WebP/GIF images, and restricts writes to editors.
+The migrations create the public `person-photos` Storage bucket, limit uploads
+to 5 MB, allow JPEG/PNG/WebP/GIF images, and restrict writes to editors/admins.
 
 `0002_auto_karam_viewers.sql` creates a trigger that grants the `viewer` role
 when a new Google account's full name ends in `Karam` (Supabase does not store
 Google's `family_name`). It also backfills matching existing accounts and changes
-read policies to require a viewer/editor role. Users can edit their Google name,
+read policies to require a viewer/editor/admin role. Users can edit their Google name,
 so this is a convenience filter, not proof of identity.
 
 `0003_role_dropdown.sql` turns `user_roles.role` into an enum, so you can change
@@ -48,19 +48,25 @@ the `people` table. Apply it before running a build that expects those fields.
 `0007_realtime_publication.sql` adds `people` and `marriages` to the
 `supabase_realtime` publication so open browsers receive live updates.
 
-## 3. Grant the first editor
+`0008_admin_role.sql` adds the `admin` role while keeping `religion`,
+`national_id`, and `registration` on `people`. Column privileges hide those
+values from direct Supabase reads, and admin-only functions read and update
+them. Only admins can grant roles or manage `pending_guests`.
+
+## 3. Grant the first admin
 
 Sign in once via the app (Google), then in SQL:
 
 ```sql
 insert into user_roles (user_id, role)
-values ('<your-auth-uid-from-auth.users>', 'editor')
+values ('<your-auth-uid-from-auth.users>', 'admin')
 on conflict (user_id) do update
 set role = excluded.role;
 ```
 
-Make further grants in the Table Editor or SQL until the in-app role UI lands. Karam family members
-receive viewer access automatically from their Google full name.
+Make further grants in the Table Editor or SQL until the in-app role UI lands.
+Only admins can change `user_roles`. Karam family members receive viewer
+access automatically from their Google full name.
 
 ## 4. Pre-authorize guests
 
@@ -73,10 +79,11 @@ on conflict (email) do update
 set role = excluded.role;
 ```
 
-Use `editor` instead of `viewer` to allow edits. Email matching is
-case-insensitive. The matching Google user receives the role automatically when
-their account is created. Editors can also manage these rows in **Table Editor →
-pending_guests**; RLS prevents viewers from reading or changing the allowlist.
+Use `editor` instead of `viewer` to allow normal edits, or `admin` to also allow
+viewing and editing the protected fields. Email matching is case-insensitive.
+The matching Google user receives the role automatically when their account is
+created. Admins can manage these rows in **Table Editor → pending_guests**;
+RLS prevents viewers and editors from reading or changing the allowlist.
 
 ## 5. Wire the app
 
@@ -86,8 +93,8 @@ cp .env.example .env
 npm run dev
 ```
 
-Without a `.env` the app runs local-only (localStorage) with a banner —
-useful for UI work with no backend.
+Without a `.env` the app runs local-only (localStorage) as an admin with a
+banner — useful for UI work with no backend.
 
 For GitHub Pages, add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as
 repository Actions secrets. The publishable/anon key is safe for the browser;

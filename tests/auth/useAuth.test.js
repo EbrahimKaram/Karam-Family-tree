@@ -16,13 +16,14 @@ describe('useAuth (local mode — no Supabase credentials in test env)', () => {
     expect(isSupabaseConfigured()).toBe(false)
   })
 
-  it('inits as local editor with full access', async () => {
+  it('inits as local admin with full access', async () => {
     const auth = useAuth()
     await auth.init()
     expect(auth.mode.value).toBe('local')
     expect(auth.authReady.value).toBe(true)
-    expect(auth.role.value).toBe('editor')
+    expect(auth.role.value).toBe('admin')
     expect(auth.canEdit.value).toBe(true)
+    expect(auth.canViewAdminFields.value).toBe(true)
     expect(auth.isSignedIn.value).toBe(true)
     expect(auth.user.value).toBeNull()
   })
@@ -35,7 +36,7 @@ describe('useAuth (local mode — no Supabase credentials in test env)', () => {
     expect(auth.canSwitchInteractionMode.value).toBe(true)
     expect(auth.setInteractionMode('viewer')).toBe(true)
     expect(auth.interactionMode.value).toBe('viewer')
-    expect(auth.role.value).toBe('editor')
+    expect(auth.role.value).toBe('admin')
     expect(auth.canEdit.value).toBe(false)
     expect(auth.canView.value).toBe(true)
 
@@ -49,11 +50,42 @@ describe('useAuth (local mode — no Supabase credentials in test env)', () => {
     await auth.signInWithGoogle()
     expect(auth.authError.value).toBe('')
     await auth.signOut()
-    expect(auth.role.value).toBe('editor')
+    expect(auth.role.value).toBe('admin')
   })
 })
 
 describe('useAuth (remote mode)', () => {
+  it('exposes admin fields only for the admin role', async () => {
+    vi.resetModules()
+    vi.doMock('../../src/config/env', () => ({ isSupabaseConfigured: () => true }))
+    vi.doMock('../../src/lib/supabaseClient', () => ({
+      getSupabaseClient: () => ({
+        auth: {
+          initialize: async () => ({ error: null }),
+          getSession: async () => ({
+            data: { session: { user: { id: 'admin-user', email: 'admin@example.com' } } }
+          }),
+          onAuthStateChange: () => {}
+        },
+        from: () => ({
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: { role: 'admin' }, error: null })
+            })
+          })
+        })
+      })
+    }))
+    const { useAuth: useRemoteAuth } = await import('../../src/auth/useAuth')
+    const auth = useRemoteAuth()
+    await auth.init()
+
+    expect(auth.role.value).toBe('admin')
+    expect(auth.canView.value).toBe(true)
+    expect(auth.canEdit.value).toBe(true)
+    expect(auth.canViewAdminFields.value).toBe(true)
+  })
+
   it('shows why the OAuth redirect failed', async () => {
     vi.resetModules()
     vi.doMock('../../src/config/env', () => ({ isSupabaseConfigured: () => true }))
