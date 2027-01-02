@@ -56,7 +56,6 @@
       </div>
 
       <div class="topbar-actions">
-        <LoginButton />
         <select
           v-if="canSwitchInteractionMode"
           class="btn-ghost mode-toggle"
@@ -74,6 +73,9 @@
         <button class="btn-ghost" @click="doRedo" :disabled="!canEdit || !canRedo" title="Redo">Redo</button>
         <button class="btn-primary" @click="onAddRootPerson" :disabled="!canEdit || loadState !== 'ready'">+ Add Person</button>
         <button v-if="mode === 'local'" class="btn-ghost" @click="doReset" :disabled="!canEdit || loadState !== 'ready'">Reset Data</button>
+      </div>
+      <div class="account-area">
+        <LoginButton />
       </div>
     </header>
 
@@ -679,6 +681,13 @@ function showFeedback(message, type = 'success') {
   flex: none;
 }
 
+.account-area {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-width: 0;
+}
+
 .search-input {
   width: 100%;
   background: var(--card);
@@ -934,9 +943,14 @@ function showFeedback(message, type = 'success') {
     margin: 0;
   }
   .topbar-actions {
+    order: 4;
     width: 100%;
     margin-left: 0;
     justify-content: flex-end;
+  }
+  .account-area {
+    order: 3;
+    margin-left: auto;
   }
 }
 
@@ -948,6 +962,8 @@ function showFeedback(message, type = 'success') {
     gap: 8px 10px;
   }
   .brand {
+    grid-column: 1;
+    grid-row: 1;
     gap: 6px;
   }
   .brand h1 {
@@ -958,7 +974,10 @@ function showFeedback(message, type = 'success') {
     display: none;
   }
   .search-wrap {
+    grid-column: 1 / -1;
+    grid-row: 2;
     min-width: 0;
+    width: 100%;
   }
   .search-input {
     min-height: 40px;
@@ -966,21 +985,17 @@ function showFeedback(message, type = 'success') {
   }
   .topbar-actions {
     grid-column: 1 / -1;
+    grid-row: 3;
     display: grid;
     grid-template-columns: auto repeat(5, minmax(0, 1fr));
     gap: 6px;
   }
-  .topbar-actions :deep(.auth-box) {
-    gap: 0;
+  .account-area {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    max-width: 100%;
   }
-  .topbar-actions :deep(.auth-email) {
-    display: none;
-  }
-  .topbar-actions :deep(.auth-pill) {
-    padding: 5px 7px;
-    font-size: 9px;
-  }
-  .topbar-actions :deep(button),
   .btn-ghost,
   .btn-primary {
     min-width: 0;
