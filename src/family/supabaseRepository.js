@@ -15,6 +15,8 @@ import './repository'
 
 const PEOPLE_TABLE = 'people'
 const MARRIAGES_TABLE = 'marriages'
+const GET_ADMIN_FIELDS_RPC = 'get_person_admin_fields'
+const SAVE_ADMIN_FIELDS_RPC = 'save_person_admin_fields'
 const PHOTO_BUCKET = 'person-photos'
 const PHOTO_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
 const PHOTO_EXTENSIONS = {
@@ -28,9 +30,9 @@ const REALTIME_RELOAD_DEBOUNCE_MS = 200
 const RELOAD_RETRY_MS = 5000
 
 const PERSON_COLUMNS = [
-  'id', 'national_id', 'first_name', 'last_name', 'first_name_ar',
+  'id', 'first_name', 'last_name', 'first_name_ar',
   'last_name_ar', 'maiden_name', 'maiden_name_ar', 'father_id', 'mother_id', 'gender', 'birthday',
-  'religion', 'registration', 'notes', 'photo_url'
+  'notes', 'photo_url'
 ]
 
 const MARRIAGE_COLUMNS = ['id', 'person_a_id', 'person_b_id', 'marriage_date', 'notes']
@@ -40,7 +42,6 @@ const nullToEmpty = (v) => (v === null || v === undefined ? '' : v)
 function personFromRow(r) {
   return {
     id: r.id,
-    national_id: nullToEmpty(r.national_id),
     first_name: nullToEmpty(r.first_name),
     last_name: nullToEmpty(r.last_name),
     first_name_ar: nullToEmpty(r.first_name_ar),
@@ -51,8 +52,6 @@ function personFromRow(r) {
     mother_id: r.mother_id || null,
     gender: r.gender || 'Male',
     birthday: r.birthday || '',
-    religion: nullToEmpty(r.religion),
-    registration: nullToEmpty(r.registration),
     notes: nullToEmpty(r.notes),
     photo_url: nullToEmpty(r.photo_url)
   }
@@ -61,7 +60,6 @@ function personFromRow(r) {
 function personToRow(p) {
   return {
     id: p.id,
-    national_id: p.national_id || '',
     first_name: p.first_name || '',
     last_name: p.last_name || '',
     first_name_ar: p.first_name_ar || '',
@@ -72,10 +70,26 @@ function personToRow(p) {
     mother_id: p.mother_id || null,
     gender: p.gender === 'Female' ? 'Female' : 'Male',
     birthday: p.birthday || null,
-    religion: p.religion || '',
-    registration: p.registration || '',
     notes: p.notes || '',
     photo_url: p.photo_url || ''
+  }
+}
+
+function adminFieldsFromRow(r) {
+  return {
+    id: r.id,
+    religion: nullToEmpty(r.religion),
+    national_id: nullToEmpty(r.national_id),
+    registration: nullToEmpty(r.registration)
+  }
+}
+
+function adminFieldsToRow(p) {
+  return {
+    id: p.id,
+    religion: p.religion || '',
+    national_id: p.national_id || '',
+    registration: p.registration || ''
   }
 }
 
@@ -104,22 +118,39 @@ function sameRow(left, right) {
 }
 
 const emptyChanges = () => ({ upsert: new Map(), remove: new Set() })
-const emptyBatch = () => ({ people: emptyChanges(), marriages: emptyChanges() })
+const emptyBatch = () => ({
+  people: emptyChanges(),
+  adminFields: emptyChanges(),
+  marriages: emptyChanges()
+})
 
 // Postgres data, constraint and permission errors: resending cannot succeed.
 const isRejection = (error) => /^(22|23|42)/.test(error.code || '')
 
-export function createSupabaseRepository(client) {
+export function createSupabaseRepository(client, { canViewAdminFields = false } = {}) {
   if (!client) throw new Error('Supabase client is not configured.')
 
   // Rows as the app last loaded or saved them; save() diffs against these.
-  const known = { people: new Map(), marriages: new Map() }
+  const known = { people: new Map(), adminFields: new Map(), marriages: new Map() }
   // Changes the server has not accepted yet.
   let pending = emptyBatch()
   let timer = 0
   let waiters = []
   let flushing = Promise.resolve()
   let flushCount = 0
+
+  function hasAdminAccess() {
+    if (typeof canViewAdminFields === 'function') return Boolean(canViewAdminFields())
+    if (canViewAdminFields && typeof canViewAdminFields === 'object') {
+      return Boolean(canViewAdminFields.value)
+    }
+    return Boolean(canViewAdminFields)
+  }
+
+  function clearAdminState() {
+    known.adminFields.clear()
+    pending.adminFields = emptyChanges()
+  }
 
   function queueChanges(table, rows) {
     const next = new Map(rows.map(row => [row.id, row]))
@@ -145,6 +176,7 @@ export function createSupabaseRepository(client) {
     flushCount++
     try {
       await upsertRows(PEOPLE_TABLE, batch.people, 'people')
+      await upsertAdminFields(batch.adminFields)
       await upsertRows(MARRIAGES_TABLE, batch.marriages, 'marriages')
       await deleteRows(MARRIAGES_TABLE, batch.marriages, 'marriages delete')
       await deleteRows(PEOPLE_TABLE, batch.people, 'people delete')
@@ -177,9 +209,22 @@ export function createSupabaseRepository(client) {
     changes.remove.clear()
   }
 
+  async function upsertAdminFields(changes) {
+    if (!changes.upsert.size) return
+    const { error } = await client.rpc(
+      SAVE_ADMIN_FIELDS_RPC,
+      { fields: [...changes.upsert.values()] }
+    )
+    if (error) {
+      if (isRejection(error)) changes.upsert.clear()
+      throw new Error(`Sync failed (admin fields): ${error.message}`)
+    }
+    changes.upsert.clear()
+  }
+
   /** Keep a failed batch for the next save, without overriding newer edits. */
   function requeue(batch) {
-    for (const table of ['people', 'marriages']) {
+    for (const table of ['people', 'adminFields', 'marriages']) {
       const newer = pending[table]
       for (const [id, row] of batch[table].upsert) {
         if (!newer.upsert.has(id) && !newer.remove.has(id)) newer.upsert.set(id, row)
@@ -203,20 +248,44 @@ export function createSupabaseRepository(client) {
   async function fetchSnapshot() {
     let results
     let flushesBefore
+    let adminAccess
     // A read that overlaps one of our writes may be half old: read again.
     do {
       await flushing
       flushesBefore = flushCount
+      adminAccess = hasAdminAccess()
+      if (!adminAccess) clearAdminState()
       results = await Promise.all([
         client.from(PEOPLE_TABLE).select(PERSON_COLUMNS.join(',')),
-        client.from(MARRIAGES_TABLE).select(MARRIAGE_COLUMNS.join(','))
+        client.from(MARRIAGES_TABLE).select(MARRIAGE_COLUMNS.join(',')),
+        adminAccess
+          ? client.rpc(GET_ADMIN_FIELDS_RPC)
+          : Promise.resolve({ data: [], error: null })
       ])
     } while (flushesBefore !== flushCount)
-    const [{ data: people, error: pErr }, { data: marriages, error: mErr }] = results
+    const [
+      { data: people, error: pErr },
+      { data: marriages, error: mErr },
+      { data: adminFields, error: aErr }
+    ] = results
     if (pErr) throw new Error('Could not load people: ' + pErr.message)
     if (mErr) throw new Error('Could not load marriages: ' + mErr.message)
+    if (aErr) throw new Error('Could not load admin fields: ' + aErr.message)
+    const publicPeople = withPending('people', people || [], personFromRow, personToRow)
+    const visibleAdminFields = adminAccess
+      ? withPending(
+          'adminFields',
+          adminFields || [],
+          adminFieldsFromRow,
+          adminFieldsToRow
+        )
+      : []
+    const adminFieldsById = new Map(visibleAdminFields.map(fields => [fields.id, fields]))
     return {
-      people: withPending('people', people || [], personFromRow, personToRow),
+      people: publicPeople.map(person => ({
+        ...person,
+        ...(adminFieldsById.get(person.id) || {})
+      })),
       marriages: withPending('marriages', marriages || [], marriageFromRow, marriageToRow)
     }
   }
@@ -231,6 +300,11 @@ export function createSupabaseRepository(client) {
 
     save(snap) {
       queueChanges('people', (snap.people || []).map(personToRow))
+      if (hasAdminAccess()) {
+        queueChanges('adminFields', (snap.people || []).map(adminFieldsToRow))
+      } else {
+        clearAdminState()
+      }
       queueChanges('marriages', (snap.marriages || []).map(marriageToRow))
       const promise = new Promise((resolve, reject) => {
         waiters.push([resolve, reject])
@@ -279,6 +353,7 @@ export function createSupabaseRepository(client) {
         .channel('family-tree', { config: { postgres_changes_options: { wait: true } } })
         .on('postgres_changes', { event: '*', schema: 'public', table: PEOPLE_TABLE }, scheduleReload)
         .on('postgres_changes', { event: '*', schema: 'public', table: MARRIAGES_TABLE }, scheduleReload)
+      channel
         // every join and rejoin: fetch what changed while we weren't listening
         .subscribe((status) => {
           if (status === 'SUBSCRIBED') scheduleReload()

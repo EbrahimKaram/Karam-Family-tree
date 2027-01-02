@@ -29,12 +29,12 @@ cp .env.example .env   # fill VITE_SUPABASE_URL + VITE_SUPABASE_ANON_KEY
 ```
 
 then apply all `supabase/migrations/` files in numeric order with
-`npx supabase db push` (or use the dashboard SQL editor) and grant yourself editor — see
+`npx supabase db push` (or use the dashboard SQL editor) and grant yourself admin — see
 `supabase/README.md`. Google sign-in is then required to view; new users land
-as **viewers** (read-only) until an editor grants them the `editor` role.
-Editors can pre-authorize any email as a `viewer` or `editor` in
+as **viewers** (read-only) until an admin grants them the `editor` or `admin`
+role. Admins can pre-authorize an email as a `viewer`, `editor`, or `admin` in
 `pending_guests`; see `supabase/README.md`. Writes are enforced server-side
-by RLS; the UI's `canEdit` gates are UX only.
+by RLS; the UI's `canEdit` and admin-field visibility gates are UX only.
 
 ## Data
 
@@ -76,13 +76,17 @@ URL Configuration**.
 `id`, `first_name`, `last_name`, `first_name_ar`, `last_name_ar`,
 `maiden_name`, `maiden_name_ar`, `gender` (`Male`/`Female`), `birthday`,
 `father_id`, `mother_id`, `religion`, `national_id`, `registration`, `notes`,
-`photo_url`. Maiden names are optional and shown only for female records.
+`photo_url`. Maiden names are optional and shown only for female records. In
+Supabase, `religion`, `national_id`, and `registration` remain on `people`,
+but column privileges and admin-only database functions restrict access to
+admins.
 
 ## Structure
 
 - `src/family/` — domain: `useFamilyTree` (state, guards, undo), `repository`
   interface, `localRepository`, `supabaseRepository`, layout + avatar helpers.
-- `src/auth/` — Google sign-in, role resolution, `canEdit`.
+- `src/auth/` — Google sign-in, viewer/editor/admin resolution, edit and
+  admin-field permissions.
 - `src/tree/` — rendering pieces: backdrop canvas, person card, palette,
   context menu. (Spring physics + link math still live in `FamilyTreeD3.vue` —
   next extraction.)
@@ -94,5 +98,5 @@ URL Configuration**.
 - **Phase 2 (mostly done):** Supabase backend (Postgres + Storage) —
   repository, schema/RLS, realtime sync, photo uploads. Remaining: run a real
   import, multi-device conflict drill.
-- **Phase 3 (mostly done):** Google sign-in + `viewer`/`editor` roles.
-  Remaining: in-app role-grant UI (currently SQL-only).
+- **Phase 3 (mostly done):** Google sign-in + `viewer`/`editor`/`admin` roles.
+  Remaining: in-app role-grant UI (currently admin-only SQL/Table Editor).

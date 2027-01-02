@@ -20,12 +20,11 @@
     </template>
     <template v-else>
       <span
-        v-if="!canSwitchInteractionMode"
         class="auth-pill"
         :class="role || 'viewer'"
         :title="roleTitle"
       >
-        {{ role === 'editor' ? 'Editor' : 'Viewer' }}
+        {{ roleLabel }}
       </span>
       <span class="auth-email">{{ user.email }}</span>
       <button class="btn-ghost" @click="signOut">Sign out</button>
@@ -41,15 +40,20 @@ const {
   user,
   role,
   mode,
-  canSwitchInteractionMode,
   signInWithGoogle,
   signOut
 } = useAuth()
 
+const roleLabel = computed(() =>
+  role.value === 'admin' ? 'Admin' : role.value === 'editor' ? 'Editor' : 'Viewer'
+)
+
 const roleTitle = computed(() =>
-  role.value === 'editor'
-    ? 'You can edit the tree'
-    : 'Read-only — ask an editor for access'
+  role.value === 'admin'
+    ? 'You can edit the tree and admin-only fields'
+    : role.value === 'editor'
+      ? 'You can edit the tree'
+      : 'Read-only — ask an editor for access'
 )
 </script>
 
@@ -81,6 +85,11 @@ const roleTitle = computed(() =>
   color: var(--amber);
   border-color: rgba(245, 165, 36, 0.5);
   background: rgba(245, 165, 36, 0.1);
+}
+.auth-pill.admin {
+  color: #86efac;
+  border-color: rgba(134, 239, 172, 0.5);
+  background: rgba(134, 239, 172, 0.1);
 }
 .auth-pill.viewer {
   color: var(--ink2);

@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { ref } from 'vue'
 import { createSupabaseRepository } from '../../src/family/supabaseRepository'
 
 /** Minimal in-memory supabase-js stub: tables + storage + channels. */
@@ -11,12 +12,15 @@ function fakeClient(seed = { people: [], marriages: [] }) {
   const queries = []
 
   const from = (table) => ({
-    select: async () => ({ data: tables[table].map(r => ({ ...r })), error: null }),
+    select: async (columns) => {
+      queries.push({ table, op: 'select', columns })
+      return { data: tables[table].map(r => ({ ...r })), error: null }
+    },
     upsert: async (rows) => {
       queries.push({ table, op: 'upsert', rows })
       for (const row of rows) {
         const i = tables[table].findIndex(r => r.id === row.id)
-        if (i > -1) tables[table][i] = { ...row }
+        if (i > -1) tables[table][i] = { ...tables[table][i], ...row }
         else tables[table].push({ ...row })
       }
       return { error: null }
@@ -39,6 +43,28 @@ function fakeClient(seed = { people: [], marriages: [] }) {
       subscribe: () => ({})
     }),
     removeChannel: vi.fn(),
+    rpc: async (name, args) => {
+      queries.push({ op: 'rpc', name, args })
+      if (name === 'get_person_admin_fields') {
+        return {
+          data: tables.people.map(row => ({
+            id: row.id,
+            religion: row.religion || '',
+            national_id: row.national_id || '',
+            registration: row.registration || ''
+          })),
+          error: null
+        }
+      }
+      if (name === 'save_person_admin_fields') {
+        for (const field of args.fields) {
+          const row = tables.people.find(person => person.id === field.id)
+          Object.assign(row, field)
+        }
+        return { data: null, error: null }
+      }
+      throw new Error('Unexpected RPC: ' + name)
+    },
     emitRemote: async () => {
       for (const cb of listeners) await cb()
     },
@@ -69,10 +95,10 @@ function fakeClientWithRealtime(seed) {
 }
 
 const personRow = (id, extra = {}) => ({
-  id, national_id: '', first_name: id, last_name: '', first_name_ar: '',
+  id, first_name: id, last_name: '', first_name_ar: '',
   last_name_ar: '', maiden_name: '', maiden_name_ar: '',
   father_id: null, mother_id: null, gender: 'Male',
-  birthday: null, religion: '', registration: '', notes: '', photo_url: '',
+  birthday: null, notes: '', photo_url: '',
   ...extra
 })
 
@@ -92,6 +118,51 @@ describe('supabaseRepository', () => {
   it('returns null when both tables are empty (caller seeds)', async () => {
     const repo = createSupabaseRepository(fakeClient())
     expect(await repo.load()).toBeNull()
+  })
+
+  it('loads and saves sensitive fields only for admins', async () => {
+    vi.useFakeTimers()
+    try {
+      const client = fakeClient({
+        people: [personRow('p1', {
+          first_name: 'Ann',
+          religion: 'Maronite',
+          national_id: '12345678',
+          registration: '74'
+        })],
+        marriages: []
+      })
+      const canViewAdminFields = ref(false)
+      const repo = createSupabaseRepository(client, { canViewAdminFields })
+
+      const editorSnapshot = await repo.load()
+      expect(editorSnapshot.people[0]).not.toHaveProperty('religion')
+      expect(client.queries.filter(q => q.op === 'rpc')).toEqual([])
+
+      editorSnapshot.people[0].religion = 'Editor cannot write this'
+      editorSnapshot.people[0].first_name = 'Editor'
+      const editorSaving = repo.save(editorSnapshot)
+      await vi.runAllTimersAsync()
+      await editorSaving
+      expect(client.tables.people[0].religion).toBe('Maronite')
+
+      canViewAdminFields.value = true
+      const adminSnapshot = await repo.load()
+      expect(adminSnapshot.people[0].religion).toBe('Maronite')
+      expect(adminSnapshot.people[0].national_id).toBe('12345678')
+      adminSnapshot.people[0].religion = 'Maronite Catholic'
+      adminSnapshot.people[0].registration = '75'
+      const saving = repo.save(adminSnapshot)
+      await vi.runAllTimersAsync()
+      await saving
+      expect(client.tables.people[0]).toEqual(expect.objectContaining({
+        religion: 'Maronite Catholic',
+        national_id: '12345678',
+        registration: '75'
+      }))
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('upserts rows and deletes removed rows on save', async () => {

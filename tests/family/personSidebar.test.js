@@ -55,3 +55,38 @@ it('labels a read-only sidebar as view mode', () => {
 
   app.unmount()
 })
+
+it('only renders admin-only fields for admins', () => {
+  const person = {
+    id: 'p1',
+    first_name: 'Ann',
+    religion: 'Maronite',
+    national_id: '12345678',
+    registration: '74'
+  }
+  const hidden = document.body.appendChild(document.createElement('div'))
+  const hiddenApp = createApp({
+    render: () => h(PersonSidebar, { person, canViewAdminFields: false })
+  })
+  hiddenApp.mount(hidden)
+
+  expect(hidden.textContent).not.toContain('Religion')
+  expect(hidden.textContent).not.toContain('National ID')
+  expect(hidden.textContent).not.toContain('Registration')
+
+  hiddenApp.unmount()
+
+  const visible = document.body.appendChild(document.createElement('div'))
+  const visibleApp = createApp({
+    render: () => h(PersonSidebar, { person, canViewAdminFields: true })
+  })
+  visibleApp.mount(visible)
+
+  expect(visible.textContent).toContain('Religion')
+  expect(visible.textContent).toContain('National ID')
+  expect(visible.textContent).toContain('Registration')
+  expect(Array.from(visible.querySelectorAll('input')).map(input => input.value))
+    .toContain('Maronite')
+
+  visibleApp.unmount()
+})

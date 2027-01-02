@@ -71,4 +71,44 @@ describe('person card', () => {
     expect(female.card.querySelector('.maiden-name')?.textContent).toBe('née Haddad')
     expect(male.card.querySelector('.maiden-name')).toBeNull()
   })
+
+  it('wraps long names and keeps following details below them', () => {
+    const { card } = renderPersonCard({
+      id: 'p4',
+      first_name: 'Marie Therese',
+      last_name: 'Hobeika',
+      first_name_ar: 'ماري تيريز',
+      last_name_ar: 'حبيقة',
+      maiden_name: 'Abou Rached',
+      gender: 'Female',
+      birthday: '1945-07-22'
+    })
+
+    const textLines = selector => [...card.querySelectorAll(`${selector} tspan`)]
+      .map(line => line.textContent)
+    const englishLines = textLines('.english-name')
+    const arabicLines = textLines('.arabic-name')
+    const maidenLines = textLines('.maiden-name')
+    const birthday = [...card.children].find(element => element.textContent === '1945-07-22')
+
+    expect(englishLines).toEqual(['Marie Therese', 'Hobeika'])
+    expect(arabicLines).toEqual(['ماري تيريز حبيقة'])
+    expect(maidenLines).toEqual(['née Abou Rached'])
+    expect(englishLines.join(' ')).not.toContain('…')
+    expect(card.querySelector('.card').getAttribute('height')).toBe('132')
+    expect(birthday.getAttribute('y')).toBe('59')
+  })
+
+  it('keeps short-name cards at the standard height', () => {
+    const { card } = renderPersonCard({
+      id: 'p5',
+      first_name: 'George',
+      last_name: 'Karam',
+      first_name_ar: 'جورج',
+      last_name_ar: 'كرم',
+      gender: 'Male'
+    })
+
+    expect(card.querySelector('.card').getAttribute('height')).toBe('120')
+  })
 })

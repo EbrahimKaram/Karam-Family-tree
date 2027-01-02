@@ -130,9 +130,9 @@ function onResize() {
 
 // Person cards live in tree/personCard.js — cardOpts() binds this render's
 // geometry + selection + callbacks to the shared builder.
-function cardOpts(NW, NH, hw, hh, genderColor) {
+function cardOpts(NW, hw, genderColor) {
   return {
-    NW, NH, hw, hh, genderColor,
+    NW, hw, genderColor,
     defs,
     selectedPersonId: props.selectedPersonId,
     onToggleCollapse: (id) => emit('toggle-collapse', id),
@@ -604,7 +604,7 @@ function renderSpringy(nodes, links, NW, NH, hw, hh, genderColor) {
     .on('contextmenu', (event, d) => openCtx(event, d))
 
   groups.each(function (d) {
-    buildPersonCard(d3.select(this), cardOpts(NW, NH, hw, hh, genderColor))
+    buildPersonCard(d3.select(this), cardOpts(NW, hw, genderColor))
     const sp = springs.get(d.id)
     if (sp) { sp.el = this; applyTransform(sp) }
   })
@@ -616,7 +616,7 @@ function renderSpringy(nodes, links, NW, NH, hw, hh, genderColor) {
     // bind the datum: without it every d => ... accessor in the card
     // builder throws and leaves a stray empty rect behind
     const gg = ghostG.append('g').datum(sp.d).attr('class', 'node ghost')
-    buildPersonCard(gg, cardOpts(NW, NH, hw, hh, genderColor))
+    buildPersonCard(gg, cardOpts(NW, hw, genderColor))
     sp.el = gg.node()
     applyTransform(sp)
   }
@@ -963,7 +963,7 @@ function render() {
     })
     .on('contextmenu', (event, d) => openCtx(event, d))
 
-  buildPersonCard(groups, cardOpts(NW, NH, hw, hh, genderColor))
+  buildPersonCard(groups, cardOpts(NW, hw, genderColor))
   overlayLinkG.raise()
 
   } // end static render path (springy path returns via renderSpringy above)

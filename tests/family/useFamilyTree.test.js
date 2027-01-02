@@ -10,6 +10,7 @@ async function resetToSeedState() {
   // re-subscribe cleanly — loadData replaces the previous listener
   useFamilyTree({ repository: localRepository })
   t.canEdit.value = true
+  t.canViewAdminFields.value = true
   await t.loadData()
 }
 
@@ -136,5 +137,36 @@ describe('canEdit gate (viewer role)', () => {
     // nothing changed
     expect(t.people.value.length).toBe(8)
     expect(t.marriages.value.length).toBe(2)
+  })
+})
+
+describe('admin field gate (editor role)', () => {
+  it('ignores admin-only fields while preserving normal edits', () => {
+    const original = t.getPersonById('p1').religion
+    t.canViewAdminFields.value = false
+
+    expect(t.updatePerson({
+      id: 'p1',
+      first_name: 'Edited',
+      religion: 'Private replacement',
+      national_id: '123',
+      registration: '456'
+    })).toBe(true)
+
+    const updated = t.getPersonById('p1')
+    expect(updated.first_name).toBe('Edited')
+    expect(updated.religion).toBe(original)
+    expect(updated.national_id).not.toBe('123')
+    expect(updated.registration).not.toBe('456')
+
+    const created = t.addPerson({
+      first_name: 'New',
+      religion: 'Secret',
+      national_id: '789',
+      registration: '012'
+    })
+    expect(created.religion).toBe('')
+    expect(created.national_id).toBe('')
+    expect(created.registration).toBe('')
   })
 })

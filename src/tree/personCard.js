@@ -1,6 +1,7 @@
 import * as d3 from 'd3'
 import { avatarPlaceholder } from '../family/avatarPlaceholder'
-import { personDisplayName, personMaidenName } from '../family/personForm'
+import { CARD_NAME_LINE_HEIGHT, personCardLayout } from '../family/personCardLayout'
+import { personDisplayName } from '../family/personForm'
 import { C } from './palette'
 
 /**
@@ -13,8 +14,8 @@ import { C } from './palette'
  * @param {object} g d3 selection of `g.node` groups with datum {id, person, ...}
  * @param {object} opts
  * @param {object} opts.defs d3 selection of the svg <defs> (clip paths land here)
- * @param {number} opts.NW node width, opts.NH node height
- * @param {number} opts.hw half width, opts.hh half height
+ * @param {number} opts.NW node width
+ * @param {number} opts.hw half width
  * @param {Function|string} opts.genderColor d3 fill accessor for the accent
  * @param {string|null} opts.selectedPersonId id getting the amber ring
  * @param {(collapseId: string) => void} opts.onToggleCollapse
@@ -22,14 +23,18 @@ import { C } from './palette'
  * @param {boolean} opts.editable
  */
 export function buildPersonCard(g, {
-  NW, NH, hw, hh, genderColor, defs, selectedPersonId, onToggleCollapse,
+  NW, hw, genderColor, defs, selectedPersonId, onToggleCollapse,
   onOpenMenu, editable
 }) {
+  const layoutFor = d => personCardLayout(d.person)
+  const heightFor = d => d.cardHeight || layoutFor(d).height
+  const halfHeightFor = d => heightFor(d) / 2
+
   // card bg
   g.append('rect')
     .attr('class', 'card')
-    .attr('x', -hw).attr('y', -hh)
-    .attr('width', NW).attr('height', NH)
+    .attr('x', -hw).attr('y', d => -halfHeightFor(d))
+    .attr('width', NW).attr('height', d => heightFor(d))
     .attr('rx', 12).attr('ry', 12)
     .attr('fill', C.cardFill)
     .attr('fill-opacity', 1)
@@ -39,7 +44,7 @@ export function buildPersonCard(g, {
 
   // gender accent bar across the top of the card
   g.append('rect')
-    .attr('x', -hw + 12).attr('y', -hh)
+    .attr('x', -hw + 12).attr('y', d => -halfHeightFor(d))
     .attr('width', NW - 24).attr('height', 3.5)
     .attr('rx', 1.75)
     .attr('fill', genderColor)
@@ -47,7 +52,7 @@ export function buildPersonCard(g, {
 
   // photo circle bg
   g.append('circle')
-    .attr('cx', 0).attr('cy', -hh + 32)
+    .attr('cx', 0).attr('cy', d => -halfHeightFor(d) + 32)
     .attr('r', 21)
     .attr('fill', '#131e35')
     .attr('stroke', genderColor)
@@ -57,7 +62,7 @@ export function buildPersonCard(g, {
   // photo image with clip
   g.each(function (d) {
     const gg = d3.select(this)
-    const photoY = -hh + 32
+    const photoY = -halfHeightFor(d) + 32
     const clipId = 'clip-photo-' + d.id.replace(/[^a-zA-Z0-9]/g, '_')
 
     defs.append('clipPath').attr('class', 'person-clip').attr('id', clipId)
@@ -78,7 +83,7 @@ export function buildPersonCard(g, {
     .attr('role', 'button')
     .attr('tabindex', 0)
     .attr('aria-label', d => 'Actions for ' + personName(d))
-    .attr('transform', 'translate(' + (hw - 17) + ',' + (-hh + 17) + ')')
+    .attr('transform', d => 'translate(' + (hw - 17) + ',' + (-halfHeightFor(d) + 17) + ')')
 
   menuButton.append('circle')
     .attr('r', 10)
@@ -109,47 +114,63 @@ export function buildPersonCard(g, {
 
   // English name
   g.append('text')
-    .attr('y', -hh + 66)
+    .attr('class', 'english-name')
     .attr('text-anchor', 'middle')
     .attr('font-size', '13px')
     .attr('font-weight', '600')
     .attr('fill', C.name)
     .attr('font-family', 'Inter, sans-serif')
-    .text(d => {
-      const english = ((d.person.first_name || '') + ' ' + (d.person.last_name || '')).trim()
-      const arabic = ((d.person.first_name_ar || '') + ' ' + (d.person.last_name_ar || '')).trim()
-      const name = english || (arabic ? '' : 'Unnamed')
-      return name.length > 18 ? name.slice(0, 17) + '…' : name
+    .each(function (d) {
+      const layout = layoutFor(d)
+      renderLines(
+        this,
+        layout.english,
+        -halfHeightFor(d) + 66
+      )
     })
 
   // Arabic name
   g.append('text')
-    .attr('y', -hh + 84)
+    .attr('class', 'arabic-name')
     .attr('text-anchor', 'middle')
     .attr('font-size', '12px')
     .attr('fill', C.nameAr)
     .attr('direction', 'rtl')
-    .text(d => {
-      const name = ((d.person.first_name_ar || '') + ' ' + (d.person.last_name_ar || '')).trim()
-      return name.length > 20 ? name.slice(0, 19) + '…' : name
+    .each(function (d) {
+      const layout = layoutFor(d)
+      renderLines(
+        this,
+        layout.arabic,
+        -halfHeightFor(d) + 84 + Math.max(0, layout.english.length - 1) * CARD_NAME_LINE_HEIGHT
+      )
     })
 
   // Maiden names are optional and only displayed for female records.
-  g.filter(d => Boolean(personMaidenName(d.person)))
+  g.filter(d => layoutFor(d).maiden.length > 0)
     .append('text')
     .attr('class', 'maiden-name')
-    .attr('y', -hh + 99)
     .attr('text-anchor', 'middle')
     .attr('font-size', '10px')
     .attr('fill', C.nameAr)
-    .text(d => {
-      const label = 'née ' + personMaidenName(d.person)
-      return label.length > 24 ? label.slice(0, 23) + '…' : label
+    .each(function (d) {
+      const layout = layoutFor(d)
+      const previousExtraLines = Math.max(0, layout.english.length - 1)
+        + Math.max(0, layout.arabic.length - 1)
+      renderLines(
+        this,
+        layout.maiden,
+        -halfHeightFor(d) + 99 + previousExtraLines * CARD_NAME_LINE_HEIGHT
+      )
     })
 
   // DOB
   g.append('text')
-    .attr('y', d => -hh + (personMaidenName(d.person) ? 113 : 101))
+    .attr('y', d => {
+      const layout = layoutFor(d)
+      return -halfHeightFor(d)
+        + (layout.maiden.length ? 113 : 101)
+        + layout.extraLines * CARD_NAME_LINE_HEIGHT
+    })
     .attr('text-anchor', 'middle')
     .attr('font-size', '11px')
     .attr('fill', C.dob)
@@ -164,7 +185,7 @@ export function buildPersonCard(g, {
     .attr('role', 'button')
     .attr('tabindex', 0)
     .attr('aria-label', d => d.isCollapsed ? 'Expand descendants' : 'Collapse descendants')
-    .attr('cx', d => d.collapseIndicatorOffsetX).attr('cy', hh + 4)
+    .attr('cx', d => d.collapseIndicatorOffsetX).attr('cy', d => halfHeightFor(d) + 4)
     .attr('r', d => d.isCollapsed && (d.hiddenCount || 0) > 9 ? 11 : 9)
     .attr('fill', d => d.isCollapsed ? C.selected : '#101a30')
     .attr('stroke', d => d.isCollapsed ? C.selected : '#3b4f7d')
@@ -196,7 +217,7 @@ export function buildPersonCard(g, {
 
   collapseBtn
     .append('text')
-    .attr('x', d => d.collapseIndicatorOffsetX).attr('y', hh + 8)
+    .attr('x', d => d.collapseIndicatorOffsetX).attr('y', d => halfHeightFor(d) + 8)
     .attr('text-anchor', 'middle')
     .attr('font-size', d => d.isCollapsed && (d.hiddenCount || 0) > 1 ? '9px' : '11px')
     .attr('font-weight', '600')
@@ -212,4 +233,14 @@ export function buildPersonCard(g, {
 
 function personName(d) {
   return personDisplayName(d.person)
+}
+
+function renderLines(node, lines, startY) {
+  d3.select(node)
+    .selectAll('tspan')
+    .data(lines)
+    .join('tspan')
+    .attr('x', 0)
+    .attr('y', (_, index) => startY + index * CARD_NAME_LINE_HEIGHT)
+    .text(d => d)
 }
