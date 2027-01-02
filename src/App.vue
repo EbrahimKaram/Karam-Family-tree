@@ -668,6 +668,7 @@ function showFeedback(message, type = 'success') {
 .search-wrap {
   position: relative;
   flex: 0 1 340px;
+  min-width: 220px;
   margin: 0 auto;
   display: flex;
   align-items: center;
@@ -815,7 +816,7 @@ function showFeedback(message, type = 'success') {
 }
 
 .btn-ghost:hover {
-  background: var(--card);
+  background-color: var(--card);
   color: var(--ink);
   border-color: #33477a;
 }
@@ -934,7 +935,7 @@ function showFeedback(message, type = 'success') {
   cursor: pointer;
 }
 
-@media (max-width: 1050px) {
+@media (max-width: 1220px) {
   .topbar {
     height: auto;
     min-height: 62px;
@@ -944,6 +945,7 @@ function showFeedback(message, type = 'success') {
   }
   .search-wrap {
     flex: 1 1 260px;
+    min-width: 200px;
     max-width: none;
     margin: 0;
   }
@@ -991,8 +993,9 @@ function showFeedback(message, type = 'success') {
   .topbar-actions {
     grid-column: 1 / -1;
     grid-row: 3;
-    display: grid;
-    grid-template-columns: auto repeat(5, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 6px;
   }
   .account-area {
@@ -1003,11 +1006,16 @@ function showFeedback(message, type = 'success') {
   }
   .btn-ghost,
   .btn-primary {
-    min-width: 0;
+    min-width: max-content;
     min-height: 38px;
-    padding: 6px 5px;
+    padding: 6px 9px;
     font-size: 11px;
     white-space: nowrap;
+  }
+  .mode-toggle {
+    min-width: 0;
+    width: auto;
+    padding-right: 30px;
   }
   .feedback-toast {
     bottom: 72px;
